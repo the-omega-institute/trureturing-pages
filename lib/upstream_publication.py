@@ -27,7 +27,8 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
-from lib.reconcile_releases import GitAncestry, GitHub, REPOSITORY, require_digest, require_oid
+from lib.reconcile_releases import (GitAncestry, GitHub, REPOSITORY, RECEIPTS_SCHEMA,
+                                    plan_releases, require_digest, require_oid)
 from lib import vertical_smoke
 
 SCHEMA = "pages-upstream-ci-publication.v1"
@@ -615,6 +616,32 @@ def exporter_sources(source, commit):
     return release, export, pin
 
 
+def native_release_selection(source, releases, head):
+    """Delegate published native bundles to the existing verified consumer.
+
+    Report-cache retirement is not a producer failure when upstream already
+    publishes complete truth releases. This is metadata discovery only; Pages'
+    normal acquisition, digest, provenance and ingestion gates still apply.
+    """
+    native = [row for row in releases if not row.get("draft") and not row.get("prerelease")
+              and row.get("tag_name", "").startswith("truth-release-")]
+    planned = plan_releases(native, None, {"schema_version": RECEIPTS_SCHEMA, "entries": []},
+                            source.is_ancestor, head, limit=0)
+    if not planned["pending"]:
+        raise ValueError("no published upstream report snapshot or native truth release on protected dev")
+    latest = planned["pending"][-1]
+    release = next(row for row in native if row["tag_name"] == latest["tag"])
+    expected = latest["tag"] + ".tar.gz"
+    assets = [row for row in release.get("assets", []) if row.get("name") == expected]
+    if (len(assets) != 1 or assets[0].get("state") != "uploaded"
+            or type(assets[0].get("size")) is not int or assets[0]["size"] <= 0):
+        raise ValueError("published native truth release is missing its complete bundle")
+    return {"should_build": False, "status": "native-truth-release-published",
+            "source_commit": latest["source_commit"], "upstream_dev_head": head,
+            "native_release_tag": latest["tag"], "native_release_digest": latest["digest"],
+            "consumer": "pages.yml", "rejections": []}
+
+
 def _plan(source, pages_repository, adapter_commit):
     pages = PublicationGitHub(pages_repository)
     workflow = source.get_json("actions/workflows/" + WORKFLOW)
@@ -648,7 +675,11 @@ def _plan(source, pages_repository, adapter_commit):
             snapshots.append((release, manifest))
     ordered = order_snapshots(source, snapshots)
     if not ordered:
-        raise ValueError("no published upstream report snapshot on protected dev")
+        selection = native_release_selection(source, releases, head)
+        previous = read_outcome(pages) if adapter_commit else None
+        if previous:
+            selection["rejections"] = previous.get("rejections", [])
+        return selection
     newest_release, newest_manifest = ordered[0]
     waiting = None
     rejected = None
