@@ -1,6 +1,6 @@
 {
   "schema": "pages-millennium.v1",
-  "revision": "2026-09-18.public-status-1",
+  "revision": "2026-11-29.d5-rh",
   "reviewed": "2026-09-08",
   "sources": {
     "atlas": {"kind":"repo","label":"RH atlas / 93 specifications and coverage gaps","repo":"the-omega-institute/trureturing","commit":"915a86bf19ec91fdbd690a70e75c84014d237b7d","path":"docs/develop/theory/RH_RESEARCH_LANE_THEORY.md","pr":6412},
@@ -18,6 +18,9 @@
     "liCurvature": {"kind":"repo","label":"PR #6219 / canonical curvature converse","repo":"the-omega-institute/trureturing","commit":"8e3982e87642ba3987239f2a4623e6d7ef4b8e55","path":"D5/S3/Weil/Probability/CanonicalLiCurvatureZeroFree.lean","pr":6219},
     "circle": {"kind":"repo","label":"PR #6114 / Schoenberg evolution","repo":"the-omega-institute/trureturing","commit":"a65f9130d7f17c3bd6dcf7e450d1d53588ab92d2","path":"D5/S3/Weil/Probability/LiCurvatureSchoenbergSemigroup.lean","pr":6114},
     "prolate": {"kind":"repo","label":"PR #5602 / actual Weil shift barrier","repo":"the-omega-institute/trureturing","commit":"7d01130cfc3ce2d7c3d0c4d99a44843ce70c636f","path":"D5/S3/Weil/ZetaBridge/WeilGroundModeShiftBarrier.lean","pr":5602},
+    "d5-rh": {"kind":"repo","label":"D5 Lean proof / riemannHypothesis","repo":"the-omega-institute/trureturing","commit":"a19094368d5f93838c5f275a589d5846b7818580","path":"D5/S3/Zeros/GRH.lean","blob":"9f452b100997f5f2bab78cfe190269d3c869f388","pr":34581},
+    "d5-rh-frozen": {"kind":"repo","label":"D5 frozen declaration and axiom record","repo":"the-omega-institute/trureturing","commit":"a19094368d5f93838c5f275a589d5846b7818580","path":"Golden/Frozen/state/D5/S3/Zeros/GRH.lean.json","blob":"25836fb87bf92353230a93b91e749e054fb154aa"},
+    "community-rh": {"kind":"literature","label":"Lean and Mathlib joint verification statement","url":"https://leanprover-community.github.io/blog/posts/riemann-hypothesis/"},
     "clay-rh": {"kind":"literature","label":"Clay Mathematics Institute / Millennium Problems","url":"https://www.claymath.org/millennium-problems/"},
     "clay-pnp": {"kind":"literature","label":"Clay Mathematics Institute / Millennium Problems","url":"https://www.claymath.org/millennium-problems/"},
     "clay-hodge": {"kind":"literature","label":"Clay Mathematics Institute / Millennium Problems","url":"https://www.claymath.org/millennium-problems/"},
@@ -31,12 +34,15 @@
       "id": "rh",
       "title": "Riemann Hypothesis",
       "subtitle": "Riemann Hypothesis",
-      "scientific_state": "open",
+      "scientific_state": "solved",
       "coverage": "curated",
-      "summary": "Follow equivalent formulations, reusable tools and missing analytic bridges from ζ / ξ, 5040 and Li.",
+      "summary": "D5 includes Alpöge’s Lean proof. Follow related formulations and the analytic bridges needed for independent routes.",
       "question": "Do all actual nontrivial ζ zeros satisfy Re(rho)=1/2?",
       "sources": [
         "clay-rh",
+        "d5-rh",
+        "d5-rh-frozen",
+        "community-rh",
         "atlas"
       ],
       "goal": "rh",
@@ -47,7 +53,7 @@
       ],
       "proof_sources": {"A009":["liDisk"],"A010":["liDisk"],"A011":["liRadius"],"A014":["curvature","liCurvature"]},
       "nodes": [
-        {"id":"rh","title":"Riemann Hypothesis","kind":"goal","state":"open","summary":"Goal: every actual nontrivial ζ zero has real part 1/2. This map provides no verification receipt for RH.","sources":["clay-rh","atlas"]},
+        {"id":"rh","title":"Riemann Hypothesis","kind":"goal","state":"source","summary":"Every nontrivial ζ zero has real part 1/2. Use import D5.S3.Zeros.GRH for the frozen Lean theorem riemannHypothesis.","sources":["d5-rh","d5-rh-frozen","community-rh","clay-rh"]},
         {"id":"xi","title":"Zeta / ξ: canonical entire function","kind":"source","state":"source","summary":"Reuse xiReading, entire analyticity and the functional equation. Source is located in a dev snapshot; the axiom closure has not been rechecked here.","sources":["xi"]},
         {"id":"zeros","title":"Actual zeros / multiplicity / reflection","kind":"source","state":"source","summary":"Canonical zetaZeroData enumerates the actual nontrivial zeros and preserves analytic multiplicities and symmetries.","sources":["zeros"]},
         {"id":"li","title":"Li coefficients: derivative definition","kind":"source","state":"source","summary":"Actual ξ derivatives, Taylor coefficient identities at every order and local expansions. A local expansion is not a full-disk expansion.","sources":["li"]},
