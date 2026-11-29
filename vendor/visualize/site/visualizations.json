@@ -2,6 +2,1427 @@
   "version": 1,
   "visualizations": [
     {
+      "id": "crossword-rooks",
+      "code": "CROSSWORD//ROOKS",
+      "path": "viz/crossword-rooks/",
+      "thumbnail": "viz/crossword-rooks/thumb.jpg",
+      "title": "每个自然数都是某个填字网格的放车数",
+      "title_en": "Every natural number is the rook-placement count of a crossword grid",
+      "summary": "在填字网格上放车，要求每个横词和每个竖词里恰好一个车。Lewis 与 Won（arXiv，2026）问哪些放法数会出现。本库在 Lean 里证明并已冻结：每个 r ≥ 0 都会出现——边长 max(5, 2r − 1) 的网格恰有 r 种放法，由第 2 列唯一的车所在的行决定；另一个冻结模块用置换网格 2 7 4 8 1 6 3 5 的 155 种放法否定了他们的猜想 3.10。页面画出网格、车和词图，枚举全部放法，并穷举小网格能达到的放法数。",
+      "summary_en": "Place rooks on a crossword grid so that every across word and every down word holds exactly one. Lewis and Won (arXiv, 2026) ask which counts of placements occur. This library proves in Lean, frozen, that every r ≥ 0 does: a grid of side max(5, 2r − 1) has exactly r placements, fixed by the row of the single rook in column 2; another frozen module refutes their Conjecture 3.10 with the 155 placements of the permutation grid 2 7 4 8 1 6 3 5. The page draws the grids, the rooks and the word graph, enumerates every placement, and lists the counts small grids attain.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "组合",
+        "放车",
+        "完美匹配",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "combinatorics",
+        "rook placements",
+        "perfect matchings",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：每个自然数都是填字网格的放车数",
+          "label_en": "Problem dossier: every natural number counts the rook placements of a crossword grid",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/lewis-won-crossword-rook-counts.md"
+        },
+        {
+          "label": "问题卷宗：置换网格放车数猜想的反例",
+          "label_en": "Problem dossier: a counterexample to the permutation-grid count conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/lewis-won-permutation-grid-counts-refutation.md"
+        },
+        {
+          "label": "Blueprint：填字网格的放车数",
+          "label_en": "Blueprint: rook counts of crossword grids",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/CrosswordRookCounts.md"
+        },
+        {
+          "label": "文献笔记：Lewis–Won 2026",
+          "label_en": "Literature note: Lewis–Won 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Combinatorics/lewis2026crossword.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "CrosswordRookCounts.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/CrosswordRookCounts.lean"
+        },
+        {
+          "label": "CrosswordPermutationGridRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/CrosswordPermutationGridRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "granular-two",
+      "code": "GRANULAR//TWO",
+      "path": "viz/granular-two/",
+      "thumbnail": "viz/granular-two/thumb.jpg",
+      "title": "同一组正速率，颗粒堆积有两个物理稳态",
+      "title_en": "One set of positive rates, two physical steady states of a granular packing",
+      "summary": "Myhill 与 Blumenfeld（J. Phys. A，2023）研究二维颗粒堆积里各阶胞的比例 Q₃ … Q_C 的合并—分裂动力学，猜测对任何常数速率物理稳态只有一个。本库在 Lean 里给出反例并已冻结：C = 10、16 个正速率下，X = (3,2,5,1,2,1,1,1)/16 与 Y = (12,6,5,4,4,1,1,1)/34 都是稳态，而 X₃ ≠ Y₃。页面用精确有理数重算两个证书，用刚性积分器画出轨道，找到卷宗里的第三个稳态 Z，并显示 Y 是 X 与 Z 两个吸引域之间的鞍点。",
+      "summary_en": "Myhill and Blumenfeld (J. Phys. A, 2023) study the merge–split dynamics of the fractions Q₃ … Q_C of cells of each order in a two-dimensional granular packing, and conjecture that for any constant rates the physical steady state is unique. This library refutes it in Lean, frozen: for C = 10 and sixteen positive rates, X = (3,2,5,1,2,1,1,1)/16 and Y = (12,6,5,4,4,1,1,1)/34 are both steady states, and X₃ ≠ Y₃. The page recomputes both certificates in exact rationals, draws trajectories with a stiff integrator, finds the dossier's third steady state Z, and shows Y as the saddle between the basins of X and Z.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "颗粒物质",
+        "稳态",
+        "反例",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "granular matter",
+        "steady states",
+        "counterexamples",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：颗粒系统稳态唯一性的反例",
+          "label_en": "Problem dossier: a counterexample to the uniqueness of granular steady states",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/myhill-blumenfeld-2023-granular-steady-state-uniqueness-refutation.md"
+        },
+        {
+          "label": "Blueprint：C = 10 的两个物理稳态",
+          "label_en": "Blueprint: two physical steady states at C = 10",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/GranularCellOrderSteadyStateRefutation.md"
+        },
+        {
+          "label": "文献笔记：Myhill–Blumenfeld 2023",
+          "label_en": "Literature note: Myhill–Blumenfeld 2023",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/StatisticalMechanics/myhill2023granularsteadystates.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "GranularCellOrderSteadyStateRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/GranularCellOrderSteadyStateRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "area-walks",
+      "code": "AREA//WALKS",
+      "path": "viz/area-walks/",
+      "thumbnail": "viz/area-walks/thumb.jpg",
+      "title": "面积接近最大的格点游走由 theta 系数计数",
+      "title_en": "Walks of near-maximal algebraic area are counted by theta coefficients",
+      "summary": "OEIS A385672（Zabolotskii，2025）按代数面积 ∫ y dx 给方格点阵上的游走计数。条目的 FORMULA 行猜测：k < n 时 T(2n, n² − k) = 2·A029552(k)，T(2n + 1, n² + n − k) = 4·A098613(k)。本库在 Lean 里证明并已冻结：面积这么大的游走只能一直往右上或一直往左下，而单调游走的面积等于盒子面积减去逆序数，逆序由划分计数。页面列出给定面积的全部游走，画出每条游走在盒子里留下的杨图，并把计数与公式比到边界 k = n 之外。",
+      "summary_en": "OEIS A385672 (Zabolotskii, 2025) counts walks on the square lattice by their algebraic area ∫ y dx. Its FORMULA line conjectures T(2n, n² − k) = 2·A029552(k) and T(2n + 1, n² + n − k) = 4·A098613(k) for k < n. This library proves it in Lean, frozen: walks of such large area go only right and up or only left and down, and a monotone walk’s area is its box’s area minus its inversions, which are counted by partitions. The page lists every walk of the chosen area, draws the Young diagram each leaves in its box, and compares the counts with the formula past the boundary k = n.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "格点游走",
+        "整数划分",
+        "OEIS",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "lattice walks",
+        "integer partitions",
+        "OEIS",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：面积接近最大的格点游走",
+          "label_en": "Problem dossier: walks of near-maximal area",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/zabolotskii-2025-a385672-near-maximal-area-walks.md"
+        },
+        {
+          "label": "Blueprint：A385672 的 theta 系数公式",
+          "label_en": "Blueprint: the theta-coefficient formula for A385672",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/LatticeWalkNearMaximalArea.md"
+        },
+        {
+          "label": "文献笔记：OEIS A385672",
+          "label_en": "Literature note: OEIS A385672",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Combinatorics/zabolotskii2025a385672.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "LatticeWalkNearMaximalArea.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/LatticeWalkNearMaximalArea.lean"
+        }
+      ]
+    },
+    {
+      "id": "knight-range",
+      "code": "KNIGHT//RANGE",
+      "path": "viz/knight-range/",
+      "thumbnail": "viz/knight-range/thumb.jpg",
+      "title": "马的随机游走：期望访问格数乘 2^(3n−3) 是整数",
+      "title_en": "The expected range of a knight’s random walk times 2^(3n−3) is an integer",
+      "summary": "一匹马在无限棋盘上随机走 n 步，E(n) 是它访问过的不同格子数的期望。Sloane 在 OEIS A309221（2019）里把 a(n) = E(n)·2^(3n−3) 列为整数序列，但注明这只是猜想。本库在 Lean 里证明并已冻结：对每个 n ≥ 1，a(n) 都是整数。方格点阵的八个对称恰好互相置换马的八种走法，所以按第一步分成的八类游走访问格数总和相同，总和能被 8 整除。页面画出一条游走和它的七个像，并对 n ≤ 8 枚举全部游走。",
+      "summary_en": "A knight makes n random moves on an infinite chessboard, and E(n) is the expected number of distinct squares it visits. In OEIS A309221 (2019) Sloane listed a(n) = E(n)·2^(3n−3) as an integer sequence but noted that this was only a conjecture. This library proves in Lean, frozen, that a(n) is an integer for every n ≥ 1. The eight symmetries of the square lattice permute the eight knight moves, so the eight classes of walks by first move have equal totals of visited squares, and the total is divisible by 8. The page draws one walk with its seven images and enumerates every walk for n ≤ 8.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "随机游走",
+        "马的走法",
+        "OEIS",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "random walks",
+        "knight moves",
+        "OEIS",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：马的随机游走期望访问格数的整数性",
+          "label_en": "Problem dossier: integrality of the knight walk’s expected range",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/sloane-2019-a309221-knight-walk-range-integrality.md"
+        },
+        {
+          "label": "Blueprint：S(n) 能被 8 整除",
+          "label_en": "Blueprint: S(n) is divisible by 8",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/RandomWalks/KnightWalkRangeIntegrality.md"
+        },
+        {
+          "label": "文献笔记：OEIS A309221",
+          "label_en": "Literature note: OEIS A309221",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Combinatorics/sloane2019a309221.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "KnightWalkRangeIntegrality.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/RandomWalks/KnightWalkRangeIntegrality.lean"
+        }
+      ]
+    },
+    {
+      "id": "coin-walk",
+      "code": "COIN//WALK",
+      "path": "viz/coin-walk/",
+      "thumbnail": "viz/coin-walk/thumb.jpg",
+      "title": "对称硬币让圆环上的 Hadamard 行走纠缠最大",
+      "title_en": "The symmetric coin maximizes the entanglement of the Hadamard walk on every circle",
+      "summary": "Donkersloot、Sondenheimer 与 Sperling（2026）在圆环上运行 Hadamard 量子行走，用所有 2P 个光学模之间的几何纠缠衡量多体纠缠，并预期初始硬币 (1, i)/√2 总给出最大值。本库在 Lean 里证明并已冻结：对每个圆环大小 P ≥ 1、每个时刻和每个单位硬币，几何纠缠都不超过 (1, i)/√2 的值。证明靠反射对 (0, x)、(1, −x)：对称硬币把每一对的概率平分，而对和与硬币无关。页面把所有初始硬币的纠缠画在 Bloch 球上，在圆环上显示行走的概率与反射对，并画出纠缠随时间和沿原文插值的变化。",
+      "summary_en": "Donkersloot, Sondenheimer and Sperling (2026) run the Hadamard quantum walk on a circle, measure multipartite entanglement by the geometric entanglement across all 2P optical modes, and expect the initial coin (1, i)/√2 always to give the maximum. This library proves in Lean, frozen, that for every circle size P ≥ 1, every time and every unit coin the geometric entanglement is at most the value for (1, i)/√2. The proof uses the reflection pairs (0, x), (1, −x): the symmetric coin splits each pair evenly, and the pair sums do not depend on the coin. The page paints the entanglement of every initial coin on the Bloch sphere, shows the walk’s probabilities and reflection pairs on the circle, and plots the entanglement over time and along the source’s interpolation.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "量子行走",
+        "几何纠缠",
+        "多体纠缠",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum walks",
+        "geometric entanglement",
+        "multipartite entanglement",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：对称硬币让行走的纠缠最大",
+          "label_en": "Problem dossier: the symmetric coin maximizes the walk’s entanglement",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/donkersloot-sondenheimer-sperling-2026-symmetric-coin-entanglement.md"
+        },
+        {
+          "label": "Blueprint：对称硬币的最大性",
+          "label_en": "Blueprint: maximality of the symmetric coin",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Walks/SymmetricCoinMaximalWalkEntanglement.md"
+        },
+        {
+          "label": "文献笔记：Donkersloot、Sondenheimer、Sperling 2026",
+          "label_en": "Literature note: Donkersloot, Sondenheimer and Sperling 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Entropy/donkerslootsondenheimersperling2026walks.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "SymmetricCoinMaximalWalkEntanglement.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Walks/SymmetricCoinMaximalWalkEntanglement.lean"
+        }
+      ]
+    },
+    {
+      "id": "diploid-ca",
+      "code": "CA//DIPLOID",
+      "path": "viz/diploid-ca/",
+      "thumbnail": "viz/diploid-ca/thumb.jpg",
+      "title": "二倍体元胞自动机 10-245 的密度从第一步起恰为 1/4 + λ/2",
+      "title_en": "The diploid cellular automaton 10-245 has density exactly 1/4 + λ/2 from the first step",
+      "summary": "Fukś 与 Fatès（2026）让一维点阵上每个格子每一步独立地以 1 − λ 的概率用初等规则 10、以 λ 的概率用规则 245；三阶局部结构理论预测极限密度 1/4 + λ/2，他们问这是否精确。本库在 Lean 里证明并已冻结：从公平的 Bernoulli 初态出发，对每个 λ ∈ [0, 1]，从第一步起密度恰为 1/4 + λ/2。关键是“左 0、右 1”的概率满足自我封闭的递推并一直等于 1/4。页面把环上的演化画成时空之塔，对 ℤ 上的过程精确计算前八步，并与平均场以及平均场方程相同的规则 36-219 对照。",
+      "summary_en": "Fukś and Fatès (2026) let every cell of the line apply elementary rule 10 with probability 1 − λ and rule 245 with probability λ, independently at every step; third-order local structure theory predicts the limit density 1/4 + λ/2, and they ask whether it is exact. This library proves in Lean, frozen, that from the fair Bernoulli start the density is exactly 1/4 + λ/2 from the first step on, for every λ ∈ [0, 1]. The key is that the probability of “0 on the left, 1 on the right” obeys a closed recursion and stays at 1/4. The page draws the evolution on a ring as a space-time tower, computes the process on ℤ exactly for the first eight steps, and contrasts mean field and rule 36-219, which has the same mean-field equation.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "元胞自动机",
+        "概率元胞自动机",
+        "密度",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "cellular automata",
+        "probabilistic cellular automata",
+        "density",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：二倍体元胞自动机 10-245 的精确密度",
+          "label_en": "Problem dossier: the exact density of the diploid cellular automaton 10-245",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/fuks-fates-2026-diploid-10-245-density.md"
+        },
+        {
+          "label": "Blueprint：密度 1/4 + λ/2",
+          "label_en": "Blueprint: the density 1/4 + λ/2",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/CellularAutomata/Diploid10245Density.md"
+        },
+        {
+          "label": "文献笔记：Fukś、Fatès 2026",
+          "label_en": "Literature note: Fukś and Fatès 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/StatisticalMechanics/fuksfates2026diploid.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "Diploid10245Density.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/CellularAutomata/Diploid10245Density.lean"
+        }
+      ]
+    },
+    {
+      "id": "exit-disk",
+      "code": "EXIT//DISK",
+      "path": "viz/exit-disk/",
+      "thumbnail": "viz/exit-disk/thumb.jpg",
+      "title": "格点圆盘比正方形更难走出：正方形不是平均出逃时间的最大者",
+      "title_en": "A lattice disk outlasts the square: squares do not maximize the mean exit time",
+      "summary": "Rognone 与 Nicosia（2023）用随机游走的平均出逃时间衡量方格点阵上团簇的紧凑程度，并猜想格子数为 m² 的连通团簇中 m × m 正方形让它最大。本库在 Lean 里用整数证书反驳并已冻结：圆盘 x² + y² ≤ 37 有 121 个格子，平均出逃时间 198008236169/8338377773 = 23.7466…，大于 11 × 11 正方形的 2811118983/119333830 = 23.5568…。页面把每个起点的期望步数画成穹顶，放行人在上面走，画出面积等于平均出逃时间的生存曲线，读者可以自己移动格子或让页面爬山；页面还找到一个 49 格的形状胜过 7 × 7 正方形（页面数值）。",
+      "summary_en": "Rognone and Nicosia (2023) measure the compactness of clusters of the square lattice by the mean exit time of a random walk, and conjecture that among connected clusters of m² cells the m × m square maximizes it. This library refutes it in Lean with integer certificates, frozen: the disk x² + y² ≤ 37 has 121 cells and mean exit time 198008236169/8338377773 = 23.7466…, more than 2811118983/119333830 = 23.5568… for the 11 × 11 square. The page draws the expected number of steps from each start as a dome, lets walkers run on it, plots the survival curve whose area is the mean exit time, and lets the reader move cells or hill-climb; it also finds a 49-cell shape that beats the 7 × 7 square (page numbers).",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "随机游走",
+        "出逃时间",
+        "格点团簇",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "random walks",
+        "exit times",
+        "lattice clusters",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：正方形不是平均出逃时间的最大者",
+          "label_en": "Problem dossier: squares do not maximize the mean exit time",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/rognone-nicosia-2023-square-cluster-exit-time-refutation.md"
+        },
+        {
+          "label": "Blueprint：121 格的圆盘反例",
+          "label_en": "Blueprint: the 121-cell disk counterexample",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/RandomWalks/SquareClusterExitTimeRefutation.md"
+        },
+        {
+          "label": "文献笔记：Rognone、Nicosia 2023",
+          "label_en": "Literature note: Rognone and Nicosia 2023",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/StatisticalMechanics/rognonenicosia2023clusters.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "SquareClusterExitTimeRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/RandomWalks/SquareClusterExitTimeRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "perm-complement",
+      "code": "PERM//COMPLEMENT",
+      "path": "viz/perm-complement/",
+      "thumbnail": "viz/perm-complement/thumb.jpg",
+      "title": "两两强互补的置换矩阵最多 2^v₂(n) 个",
+      "title_en": "At most 2^v₂(n) pairwise strongly complementary permutation matrices",
+      "summary": "Rajchel、Gąsiorowski 与 Życzkowski（2018）定义了强互补的置换矩阵（四指标条件加上支撑不相交），知道族的大小 k ≤ n，却无法确定最大值怎样依赖 n。本库在 Lean 里证明并已冻结：最大值是 2^v₂(n)。强互补等价于相对置换是无不动点的对合；把族平移到含恒等后，成员生成一个 2 群，族的大小不超过一个轨道，而最小轨道整除 n；对前 a 位二进制异或的平移族达到上界。页面把族里的置换矩阵一层层叠在格子上，n 为 2 的幂时铺满成拉丁方，并对 n ≤ 10 穷举核对。",
+      "summary_en": "Rajchel, Gąsiorowski and Życzkowski (2018) defined strongly complementary permutation matrices (a four-index condition plus disjoint supports), knew that a family has k ≤ n members, but could not determine how the maximum depends on n. This library proves in Lean, frozen, that the maximum is 2^v₂(n). Strong complementarity means the relative permutation is a fixed-point-free involution; after shifting the family to contain the identity its members generate a 2-group, a family is no larger than an orbit, and the smallest orbit divides n; the XOR translations of the first a binary digits attain the bound. The page stacks the family’s matrices layer by layer over the grid, which they tile into a Latin square when n is a power of two, and checks n ≤ 10 exhaustively.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "置换矩阵",
+        "Birkhoff 多面体",
+        "2 群",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "permutation matrices",
+        "Birkhoff polytope",
+        "2-groups",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：两两强互补的置换矩阵的最大个数",
+          "label_en": "Problem dossier: the maximum number of pairwise strongly complementary permutation matrices",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/rajchel-gasiorowski-zyczkowski-2018-strongly-complementary-permutations.md"
+        },
+        {
+          "label": "Blueprint：最大值 2^v₂(n)",
+          "label_en": "Blueprint: the maximum 2^v₂(n)",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/Permutation/StronglyComplementaryPermutationMaximum.md"
+        },
+        {
+          "label": "文献笔记：Rajchel、Gąsiorowski、Życzkowski 2018",
+          "label_en": "Literature note: Rajchel, Gąsiorowski and Życzkowski 2018",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/FiniteGroups/rajchelgasiorowskizyczkowski2018robust.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "StronglyComplementaryPermutationMaximum.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Permutation/StronglyComplementaryPermutationMaximum.lean"
+        }
+      ]
+    },
+    {
+      "id": "modes-eighteen",
+      "code": "MODES//EIGHTEEN",
+      "path": "viz/modes-eighteen/",
+      "thumbnail": "viz/modes-eighteen/thumb.jpg",
+      "title": "十八模式的玻色子占据数恰在粒子数为偶数时可以非语境地分配",
+      "title_en": "Eighteen-mode boson occupations can be assigned exactly for even particle numbers",
+      "summary": "Kurzyński（2017）把 N 个全同玻色子放进 18 矢量 Kochen–Specker 集合的 18 个模式，问非语境模型（每个模式一个占据数，九个语境里各 N 个）是否对某个 N > 2 不存在。本库在 Lean 里证明并已冻结：当且仅当 N 为偶数时存在。每个模式被两个语境各数一次，九个语境之和是粒子数的两倍，而它又是 9N；偶数 N 则在一个九边环的模式上各放 N/2 个。页面把九个语境画在环面上（它们构成 3 × 3 车图），用 Lean 的构造与局部搜索一个一个地放粒子，缺额 D 的奇偶始终等于 N 的奇偶。",
+      "summary_en": "Kurzyński (2017) puts N identical bosons on the 18 modes of the 18-vector Kochen–Specker set and asks whether a non-contextual model (one occupation per mode, N particles in each of the nine contexts) fails for some N > 2. This library proves in Lean, frozen, that it exists if and only if N is even. Every mode is counted by two contexts, so the nine context sums total twice the number of particles, yet they should total 9N; for even N, N/2 particles on each mode of a nine-edge cycle work. The page draws the nine contexts on a torus (they form the 3 × 3 rook’s graph) and places particles one at a time by Lean’s construction and by local search; the parity of the defect D always equals the parity of N.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "量子语境性",
+        "Kochen–Specker",
+        "全同粒子",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum contextuality",
+        "Kochen–Specker",
+        "identical particles",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：十八模式玻色子分配的奇偶",
+          "label_en": "Problem dossier: parity of eighteen-mode boson assignments",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/kurzynski-2017-eighteen-mode-bosonic-assignment-parity.md"
+        },
+        {
+          "label": "Blueprint：恰为偶数",
+          "label_en": "Blueprint: exactly the even numbers",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Contextuality/EighteenModeBosonicAssignmentParity.md"
+        },
+        {
+          "label": "文献笔记：Kurzyński 2017",
+          "label_en": "Literature note: Kurzyński 2017",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Observer/kurzynski2017contextualityidentical.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "EighteenModeBosonicAssignmentParity.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Contextuality/EighteenModeBosonicAssignmentParity.lean"
+        }
+      ]
+    },
+    {
+      "id": "sandpile-torus",
+      "code": "SANDPILE//TORUS",
+      "path": "viz/sandpile-torus/",
+      "thumbnail": "viz/sandpile-torus/thumb.jpg",
+      "title": "n × 1 环面沙堆无论顺序都推倒 A023855(n − 1) 次",
+      "title_en": "The n × 1 torus sandpile topples A023855(n − 1) times in every order",
+      "summary": "OEIS A293452（Arndt，2017）统计环面沙堆的推倒次数：除 c[0,0] 外每格 4 粒，c[0,0] 只吞不吐，不少于 4 粒的格子减 4、四个邻居各加 1。条目猜想第一列 T(n,1) = A023855(n)，但印出的下标差了一位。本库在 Lean 里证明改正后的等式并已冻结：n ≥ 2 时，每个以终态结束的合法顺序都恰好推倒 A023855(n − 1) = Σ j(n − j) 次，每个格子恰好推倒 u(x) = (x(n − x) + [n 偶]·min(x, n − x))/2 次（最小作用与离散极大值原理）。页面把格子排成一圈，按五种规则一粒一粒地推倒，里圈的柱子总会停在同一条抛物线上。",
+      "summary_en": "OEIS A293452 (Arndt, 2017) counts the topplings of a torus sandpile: 4 grains on every cell except c[0,0], which only swallows grains, and a cell with at least 4 grains loses 4 and gives 1 to each of its four neighbours. The entry conjectures T(n,1) = A023855(n) for the first column, but the printed index is off by one. This library proves the corrected identity in Lean, frozen: for n ≥ 2 every legal order that ends in a final state topples exactly A023855(n − 1) = Σ j(n − j) times, and each cell exactly u(x) = (x(n − x) + [n even]·min(x, n − x))/2 times (least action and a discrete maximum principle). The page puts the cells on a ring and topples them grain by grain under five rules; the inner bars always end on the same parabola.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "沙堆模型",
+        "筹码游戏",
+        "OEIS",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "sandpile model",
+        "chip-firing",
+        "OEIS",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：n × 1 环面沙堆的推倒次数",
+          "label_en": "Problem dossier: the toppling count of the n × 1 torus sandpile",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/arndt-2017-a293452-torus-column-sandpile.md"
+        },
+        {
+          "label": "Blueprint：环面第一列",
+          "label_en": "Blueprint: the first torus column",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/Sandpiles/TorusColumnToppling.md"
+        },
+        {
+          "label": "文献笔记：OEIS A293452",
+          "label_en": "Literature note: OEIS A293452",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Combinatorics/arndt2017a293452.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "TorusColumnToppling.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/Sandpiles/TorusColumnToppling.lean"
+        }
+      ]
+    },
+    {
+      "id": "roc-fidelity",
+      "code": "ROC//FIDELITY",
+      "path": "viz/roc-fidelity/",
+      "thumbnail": "viz/roc-fidelity/thumb.jpg",
+      "title": "保真度测量的累积点不一定在最优 ROC 曲线上",
+      "title_en": "The fidelity measurement need not give optimal ROC points",
+      "summary": "Bodor 与 Koniorczyk（2017）问：在 Fuchs–Caves 保真度观测量的本征基里测量，按似然比依次累积得到的 d + 1 个 ROC 点，是否都在最优 ROC 曲线上？本库在 Lean 里给出三维反例并已冻结：ρ = (1/20)[[2,1,1],[1,10,1],[1,1,8]]，σ = DρD，D = diag(2, 1, ½)，效应 F = vv†/1382、v = (37, 2, −3) 在假阳性 1/10 处的真阳性 5539/13820 大于 2/5。页面用支撑线对偶算出最优曲线，画出它与保真度折线的差距，并在方向球面上显示最优效应与保真度本征基的偏离；非对角耦合 ε 为 0 时两态对易，差距消失。",
+      "summary_en": "Bodor and Koniorczyk (2017) asked whether the d + 1 ROC points obtained by measuring in the eigenbasis of the Fuchs–Caves fidelity observable and accumulating outcomes by likelihood ratio all lie on the optimal ROC curve. This library proves a three-dimensional counterexample in Lean, frozen: ρ = (1/20)[[2,1,1],[1,10,1],[1,1,8]], σ = DρD, D = diag(2, 1, ½), and the effect F = vv†/1382 with v = (37, 2, −3) has true-positive rate 5539/13820 > 2/5 at false-positive rate 1/10. The page computes the optimal curve by the supporting-line dual, draws its gap to the fidelity polyline, and shows on the sphere of directions how the optimal effect tilts away from the fidelity eigenbasis; at zero off-diagonal coupling ε the states commute and the gap vanishes.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "量子态区分",
+        "ROC 曲线",
+        "保真度",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum state discrimination",
+        "ROC curves",
+        "fidelity",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：保真度测量与最优 ROC",
+          "label_en": "Problem dossier: the fidelity measurement and the optimal ROC",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/bodor-koniorczyk-2017-fidelity-measurement-roc-refutation.md"
+        },
+        {
+          "label": "Blueprint：三维反例",
+          "label_en": "Blueprint: the three-dimensional counterexample",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Measurement/FidelityMeasurementROCRefutation.md"
+        },
+        {
+          "label": "文献笔记：Bodor、Koniorczyk 2017",
+          "label_en": "Literature note: Bodor and Koniorczyk 2017",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Observer/bodorkoniorczyk2017quantumroc.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "FidelityMeasurementROCRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Measurement/FidelityMeasurementROCRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "yb-automaton",
+      "code": "YB//AUTOMATON",
+      "path": "viz/yb-automaton/",
+      "thumbnail": "viz/yb-automaton/thumb.jpg",
+      "title": "2ⁿ 元域上的杨–巴克斯特元胞自动机周期整除 2ⁿ",
+      "title_en": "Yang–Baxter automata over a field of order 2ⁿ have period dividing 2ⁿ",
+      "summary": "Araoka 与 Tokihiro（2026）用 R 矩阵 R(x, y) = (y + f(x + y), x − f(x + y)) 沿一排格子运行、带螺旋边界的元胞自动机，并猜想：在 2ⁿ 元域上、f 为满足约化杨–巴克斯特方程的双射时，周期总整除 2ⁿ；他们证明了 4 与 8。本库在 Lean 里对所有 2ⁿ、所有格子数证明了 step^q = id 并已冻结：关键是这样的 f 总有平移对称 f(x + u) = f(x) + u。页面在 4、8、16 元域上运行自动机，把时空图绕成螺旋，穷举初态的周期分布，并给出一个不满足方程、周期为 6 与 10 的对照。",
+      "summary_en": "Araoka and Tokihiro (2026) run the R-matrix R(x, y) = (y + f(x + y), x − f(x + y)) along a row of cells with a helical boundary and conjectured that over a field of order 2ⁿ, for a bijective f solving the reduced Yang–Baxter equation, the period divides 2ⁿ; they proved the orders 4 and 8. This library proves step^q = id in Lean for every order 2ⁿ and every number of cells, frozen: the key is that such an f always has a translation symmetry f(x + u) = f(x) + u. The page runs the automaton over fields of order 4, 8 and 16, winds the space-time diagram into a helix, counts the periods of the initial states, and shows a contrasting f that fails the equation, with periods 6 and 10.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "元胞自动机",
+        "杨–巴克斯特方程",
+        "有限域",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "cellular automata",
+        "Yang–Baxter equation",
+        "finite fields",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：杨–巴克斯特自动机的周期",
+          "label_en": "Problem dossier: the period of Yang–Baxter automata",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/araoka-2026-yang-baxter-automaton-period.md"
+        },
+        {
+          "label": "Blueprint：周期整除 2ⁿ",
+          "label_en": "Blueprint: the period divides 2ⁿ",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/CellularAutomata/YangBaxterAutomatonPeriod.md"
+        },
+        {
+          "label": "文献笔记：Araoka、Tokihiro 2026",
+          "label_en": "Literature note: Araoka and Tokihiro 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/StatisticalMechanics/araoka2026integrable.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "YangBaxterAutomatonPeriod.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/CellularAutomata/YangBaxterAutomatonPeriod.lean"
+        }
+      ]
+    },
+    {
+      "id": "mpemba-four",
+      "code": "MPEMBA//FOUR",
+      "path": "viz/mpemba-four/",
+      "thumbnail": "viz/mpemba-four/thumb.jpg",
+      "title": "每个三能级都不满足条件，四能级仍有姆潘巴效应",
+      "title_en": "Every triplet fails the test, yet four levels show the Mpemba effect",
+      "summary": "Avitan、Factor、Gelbwaser-Klimovsky（2026）对马尔可夫姆潘巴效应给出三能级系统的必要条件 (3)，并猜想：若 N 能级系统的每个三能级子系统都不满足 (3)，它就没有姆潘巴效应。本库在 Lean 里给出四能级反例并已冻结：能量 (0, 1, 2, 64)·ln 16、浴温 β_b = 1，四个三能级子系统都不满足 (3)，−1 是单的慢模，而 x = 16^(−β) 取 1023/1024 的更热初态的慢模系数比 127/128 的更小。页面让两个初态同时弛豫，画出慢模系数随温度的驼峰与两条距离曲线在 t ≈ 4.28 的交叉，并让顶层能级 n 可调：只有 n ≥ 42 才有驼峰（页面数值与本页的论证）。",
+      "summary_en": "Avitan, Factor and Gelbwaser-Klimovsky (2026) gave a necessary condition (3) for the Markovian Mpemba effect in three-level systems and conjectured that an N-level system whose every triplet violates (3) shows no Mpemba effect. This library gives a four-level counterexample in Lean, frozen: energies (0, 1, 2, 64)·ln 16 and bath β_b = 1, every triplet violates (3), −1 is a simple slow mode, and the hotter start x = 16^(−β) = 1023/1024 has a smaller slow-mode coefficient than 127/128. The page relaxes the two starts side by side, draws the hump of the slow-mode coefficient against temperature and the crossing of the two distance curves at t ≈ 4.28, and lets the top level n vary: the hump exists only for n ≥ 42 (page numbers and the page’s argument).",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "统计力学",
+        "马尔可夫链",
+        "姆潘巴效应",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "statistical mechanics",
+        "Markov chains",
+        "Mpemba effect",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：姆潘巴三元组猜想",
+          "label_en": "Problem dossier: the Mpemba triplet conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/avitan-factor-gelbwaser-klimovsky-2026-mpemba-triplet-conjecture.md"
+        },
+        {
+          "label": "Blueprint：三元组猜想的反驳",
+          "label_en": "Blueprint: refuting the triplet conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/MarkovMpembaTripletRefutation.md"
+        },
+        {
+          "label": "文献笔记：Avitan、Factor、Gelbwaser-Klimovsky 2026",
+          "label_en": "Literature note: Avitan, Factor and Gelbwaser-Klimovsky 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/StatisticalMechanics/avitanfactorgelbwaserklimovsky2026mpembatriplets.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "MarkovMpembaTripletRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/MarkovMpembaTripletRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "dice-cycle",
+      "code": "DICE//CYCLE",
+      "path": "viz/dice-cycle/",
+      "thumbnail": "viz/dice-cycle/thumb.jpg",
+      "title": "最小优势骰子循环只在六面时刚好等于面数",
+      "title_en": "Minimal-advantage dice cycles are longest exactly at six faces",
+      "summary": "Easlick（2026，猜想 1）猜想：在每面取 1 到 n 的 n 面骰子里，每一步都以最小优势（n² 种掷法里赢 ⌊n²/2⌋ + 1 种）赢下一个的循环，最大长度恰好等于 n 只发生在 n = 6。本库在 Lean 里证明了这个猜想并已冻结：n = 6 时 462 颗骰子只有两个 7 颗骰子的结，结里有两颗骰子只能走向同一颗，所以循环至多 6，且六循环存在；n ≥ 7 时总有比 n 更长的循环。页面画出 n ≤ 7 的全部胜负图、两颗骰子对掷的 n² 种结果，并沿 Lean 核对过的循环一步步走。",
+      "summary_en": "Easlick (2026, Conjecture 1) conjectured that among n-sided dice with faces in 1 … n, cycles in which every die beats the next with the minimal advantage (⌊n²/2⌋ + 1 wins of n²) reach maximum length exactly n only for n = 6. This library proves the conjecture in Lean, frozen: the 462 six-sided dice form just two knots of 7 dice, in each of which two dice can only move to the same die, so cycles have at most 6 dice and a six-cycle exists; for every n ≥ 7 a cycle longer than n exists. The page draws the whole graph for n ≤ 7 and the n² outcomes of a duel, and walks the cycles that Lean checks step by step.",
+      "status": "live",
+      "added": "2026-10-31",
+      "tags": [
+        "组合",
+        "非传递骰子",
+        "有向图",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "combinatorics",
+        "non-transitive dice",
+        "directed graphs",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Easlick 的最小优势循环猜想",
+          "label_en": "Problem dossier: Easlick’s minimal-advantage cycle conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/easlick-2026-minimal-advantage-cycle-conjecture-one.md"
+        },
+        {
+          "label": "Blueprint：六面骰子的循环上界",
+          "label_en": "Blueprint: the six-face cycle bound",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/Dice/EaslickSixBound.md"
+        },
+        {
+          "label": "文献笔记：Easlick 2026",
+          "label_en": "Literature note: Easlick 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Certificates/easlick2026minimaldice.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "EaslickSixBound.conjecture_one",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Dice/EaslickSixBound.lean"
+        }
+      ]
+    },
+    {
+      "id": "error-disturbance",
+      "code": "ERROR//DISTURB",
+      "path": "viz/error-disturbance/",
+      "thumbnail": "viz/error-disturbance/thumb.jpg",
+      "title": "中间的测量比两个端点都好",
+      "title_en": "An intermediate measurement beats both endpoints",
+      "summary": "Zhou、Wu、Chau（2016，猜想 3 的第二个不等式）猜想：用测量 A′ 测 A 的误差加上它对 B 的扰动，在同一个态上取最坏值 Δ(A, A′, B)，总不小于两个端点中便宜的那个 f(A, B) = min{ε_rel(A, B), η(A, B)}。本库在 Lean 里证明这在三维不成立并已冻结：A = I、A′ = U、B = V 取有理正交矩阵，36 个半正定证书给出 Δ ≤ 71/250，两个见证态给出 f > 57/200。页面让 A′ 沿 SO(3) 上的路径从 A 走到 B，画出三组测量基、最坏的态与沿路的 Δ：经过 U 的路从 A 出发直到 t ≈ 0.54 都低于 f，直接的测地线上处处不低于 f（页面数值）。",
+      "summary_en": "Zhou, Wu and Chau (2016, second inequality of Conjecture 3) conjectured that the error of a measurement A′ in measuring A plus the disturbance it causes to B, maximized over one common state as Δ(A, A′, B), is never below the cheaper endpoint f(A, B) = min{ε_rel(A, B), η(A, B)}. This library proves in Lean that this fails in dimension three, frozen: with A = I, A′ = U and B = V rational orthogonal matrices, 36 semidefinite certificates give Δ ≤ 71/250 and two witness states give f > 57/200. The page moves A′ from A to B along paths on SO(3) and draws the three measurement bases, the worst state and Δ along the way: on the path through U it stays below f from A until t ≈ 0.54, along the direct geodesic Δ never drops below f (page numbers).",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "量子测量",
+        "误差与扰动",
+        "半正定证书",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum measurement",
+        "error and disturbance",
+        "semidefinite certificates",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Zhou–Wu–Chau 端点下界",
+          "label_en": "Problem dossier: the Zhou–Wu–Chau endpoint bound",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/zhou-wu-chau-2016-error-disturbance-endpoint-refutation.md"
+        },
+        {
+          "label": "Blueprint：端点下界的反驳",
+          "label_en": "Blueprint: refuting the endpoint bound",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Measurement/ErrorDisturbanceEndpointRefutation.md"
+        },
+        {
+          "label": "文献笔记：Zhou、Wu、Chau 2016",
+          "label_en": "Literature note: Zhou, Wu and Chau 2016",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Estimation/zhouwuchau2016errordisturbance.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "ErrorDisturbanceEndpointRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Measurement/ErrorDisturbanceEndpointRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "book-roots",
+      "code": "BOOK//ROOTS",
+      "path": "viz/book-roots/",
+      "thumbnail": "viz/book-roots/thumb.jpg",
+      "title": "书图支配多项式根的猜想在正方形上不成立",
+      "title_en": "The book-graph domination root conjecture fails at the square",
+      "summary": "Rather（2026，猜想 5.4）猜想：书图 B_n（n 个四边形共用一条边）的支配多项式恰有四个实根——n 偶时二重根 0、一个小于 −2、一个在 (−1/2, 0)；n 奇时二重根 0 与两个在 (−1/2, 0)。本库在 Lean 里证明对全部 n ≥ 1 这不成立并已冻结：B₁ 就是四边形，D(C₄, x) = 6x² + 4x³ + x⁴ = x²((x + 2)² + 2) 除 0 外没有实根。页面画出书图与一个支配集、D/x² 的复根云，并对 n = 1 … 20 找出全部实根：n ≥ 2 时都符合猜想的模式（页面数值）。",
+      "summary_en": "Rather (2026, Conjecture 5.4) conjectured that the domination polynomial of the book B_n (n four-cycles sharing an edge) has exactly four real roots — 0 twice, one below −2 and one in (−1/2, 0) for even n, 0 twice and two in (−1/2, 0) for odd n. This library proves in Lean that this fails for the full range n ≥ 1, frozen: B₁ is the four-cycle and D(C₄, x) = 6x² + 4x³ + x⁴ = x²((x + 2)² + 2) has no real root besides 0. The page draws the book with a dominating set and the cloud of complex roots of D/x², and finds every real root for n = 1 … 20: from n = 2 on they follow the conjectured pattern (page numbers).",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "图论",
+        "支配多项式",
+        "多项式的根",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "graph theory",
+        "domination polynomials",
+        "polynomial roots",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：书图支配多项式根的猜想",
+          "label_en": "Problem dossier: the book domination root conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/rather-2026-book-domination-root-conjecture.md"
+        },
+        {
+          "label": "Blueprint：书图根猜想的反驳",
+          "label_en": "Blueprint: refuting the book root conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/Graph/Domination/RatherBookRootRefutation.md"
+        },
+        {
+          "label": "文献笔记：Rather 2026",
+          "label_en": "Literature note: Rather 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Geometry/rather2026bookroots.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "RatherBookRootRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Graph/Domination/RatherBookRootRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "caterpillar-pairs",
+      "code": "CATER//PAIRS",
+      "path": "viz/caterpillar-pairs/",
+      "thumbnail": "viz/caterpillar-pairs/thumb.jpg",
+      "title": "只有第三次主特化分不开的毛毛虫图",
+      "title_en": "Caterpillars that only the third principal specialization cannot tell apart",
+      "summary": "Bingham 等人（2026，注 3.11）问：毛毛虫图 (5, j, j, 4, 3) 与 (4, j, j, 5, 3) 是否对每个 j 都是二色主特化不同、三色主特化相同？它们（连同 (5, 4, 3)、(4, 5, 3)）是不是仅有的这样的成对？本库在 Lean 里证明第一问对所有 j 成立、第二问不成立，都已冻结：18 个顶点的 (2, 2, 2, 2, 2, 1, 4, 3) 与 (2, 2, 3, 2, 3, 4, 2) 也有这个现象却不在名单里。页面画出两只毛毛虫与系数天际线，并穷举 n ≤ 18 的全部组合：名单外的成对第一次出现在 n = 18，共 5 对。",
+      "summary_en": "Bingham et al. (2026, Remark 3.11) asked whether the caterpillars (5, j, j, 4, 3) and (4, j, j, 5, 3) have different two-colour but equal three-colour principal specializations for every j, and whether, with (5, 4, 3) and (4, 5, 3), they are the only such pairs. This library proves in Lean that the first holds for every j and that the second fails, both frozen: the 18-vertex pair (2, 2, 2, 2, 2, 1, 4, 3) and (2, 2, 3, 2, 3, 4, 2) shows the phenomenon but is not listed. The page draws both caterpillars and their coefficient skylines and searches every composition up to n = 18: unlisted pairs first appear at n = 18, five of them.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "组合",
+        "色对称函数",
+        "毛毛虫图",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "combinatorics",
+        "chromatic symmetric functions",
+        "caterpillars",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：毛毛虫主特化整族",
+          "label_en": "Problem dossier: the caterpillar specialization family",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/bingham-2026-caterpillar-principal-specialization-family.md"
+        },
+        {
+          "label": "问题卷宗：毛毛虫主特化唯一性",
+          "label_en": "Problem dossier: caterpillar specialization uniqueness",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/bingham-2026-caterpillar-principal-specialization-uniqueness.md"
+        },
+        {
+          "label": "Blueprint：整族的三色主特化",
+          "label_en": "Blueprint: the family’s three-colour specialization",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/Graph/PrincipalSpecialization/BinghamCaterpillarPs3Family.md"
+        },
+        {
+          "label": "文献笔记：Bingham 等 2026",
+          "label_en": "Literature note: Bingham et al. 2026",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Combinatorics/bingham2026principalspecializations.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "BinghamCaterpillarPs3Family.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Graph/PrincipalSpecialization/BinghamCaterpillarPs3Family.lean"
+        },
+        {
+          "label": "BinghamCaterpillarUniquenessRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Graph/PrincipalSpecialization/BinghamCaterpillarUniquenessRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "oqw-ruin",
+      "code": "OQW//RUIN",
+      "path": "viz/oqw-ruin/",
+      "thumbnail": "viz/oqw-ruin/thumb.jpg",
+      "title": "开放量子游走的赌徒破产：平均吸收时间需要 Im ρ₀₁",
+      "title_en": "Gambler’s ruin for open quantum walks: the mean absorption time needs Im ρ₀₁",
+      "summary": "Jacq 与 Lardizabal（2017）猜想：开放量子游走的赌徒破产问题里，从位置 k、内部态 ρ 出发的平均吸收时间总是 1 + h(M, M − k)ρ₀₀ + h(M, k)ρ₁₁ + j(M, k)·Re ρ₀₁，且 j(M, k) = −j(M, M − k)。本库在 Lean 里证明这对一般的复矩阵对不成立并已冻结：用 u = (1, i)、v = (1, −i) 搭出的一对 L、R，使 ρ 与 σ 的 ρ₀₀、ρ₁₁、Re ρ₀₁ 相同，平均吸收时间却是 1 与 2。页面画出游走在空间与时间里的展开、初始态 Bloch 球上的平均时间，并解出命中时间算子 A_k，画出猜想形式在每个 k 上要求为 0 的三个差。",
+      "summary_en": "Jacq and Lardizabal (2017) conjectured that in the gambler’s ruin of an open quantum walk the mean absorption time from site k with internal state ρ always equals 1 + h(M, M − k)ρ₀₀ + h(M, k)ρ₁₁ + j(M, k)·Re ρ₀₁ with j(M, k) = −j(M, M − k). This library proves in Lean that this fails for general complex pairs, frozen: a pair L, R built from u = (1, i) and v = (1, −i) gives two states ρ and σ with the same ρ₀₀, ρ₁₁ and Re ρ₀₁ but mean absorption times 1 and 2. The page shows the walk unfolding in space and time and the mean time over the Bloch ball of initial states, solves for the hitting-time operators A_k, and plots the three gaps the conjectured form needs to vanish at every k.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "量子游走",
+        "赌徒破产",
+        "Bloch 球",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum walks",
+        "gambler’s ruin",
+        "Bloch ball",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Jacq–Lardizabal 平均命中时间的形式",
+          "label_en": "Problem dossier: the Jacq–Lardizabal mean hitting time form",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/jacq-lardizabal-2017-oqw-gambler-mean-hitting-time-form.md"
+        },
+        {
+          "label": "Blueprint：开放量子游走赌徒破产命中时间的反驳",
+          "label_en": "Blueprint: refuting the open quantum walk gambler hitting time form",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Walks/OpenQuantumWalkGamblerHittingTimeRefutation.md"
+        },
+        {
+          "label": "文献笔记：Jacq–Lardizabal 2017",
+          "label_en": "Literature note: Jacq–Lardizabal 2017",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Observer/jacqlardizabal2017oqwhalfline.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "OpenQuantumWalkGamblerHittingTimeRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Walks/OpenQuantumWalkGamblerHittingTimeRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "leggett-six",
+      "code": "LG//SIX",
+      "path": "viz/leggett-six/",
+      "thumbnail": "viz/leggett-six/thumb.jpg",
+      "title": "六时刻 Leggett–Garg 不等式不足以保证联合分布",
+      "title_en": "Six-time Leggett–Garg inequalities do not suffice",
+      "summary": "Halliwell 与 Mawby（2019）猜想：n 个二值量的成对概率表只要满足完整的 n 边形不等式与全部三时刻 Leggett–Garg 不等式，就有一个联合分布与之匹配。本库在 Lean 里证明 n = 6 时不成立并已冻结：时刻 6 与 1–4 的关联为 1/2、与 5 为 −1/2、其余为 0，条件全部成立，可权重 b = (1, 1, 1, 1, −1, −2) 让每个符号向量都有 W² ≥ 1，任何联合分布对 W² 的平均却必须是 −1。页面把关联乘以 t，画出各条件在哪里成立，并对 t ≤ 0.8 给出一个精确的联合分布。",
+      "summary_en": "Halliwell and Mawby (2019) conjectured that pair tables of n two-valued quantities have a matching joint law as soon as the full n-gon inequality and every three-time Leggett–Garg inequality hold. This library proves in Lean that this fails at n = 6, frozen: with time 6 correlated 1/2 with times 1–4, −1/2 with time 5 and all other correlations 0, every condition holds, yet the weights b = (1, 1, 1, 1, −1, −2) give W² ≥ 1 for every sign vector while any joint law would average W² to −1. The page scales the correlations by t, shows where each condition holds, and gives an exact joint law for t ≤ 0.8.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "量子基础",
+        "Leggett–Garg",
+        "联合分布",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum foundations",
+        "Leggett–Garg",
+        "joint distributions",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Halliwell–Mawby 六时刻充分性猜想",
+          "label_en": "Problem dossier: the Halliwell–Mawby six-time sufficiency conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/halliwell-mawby-2019-leggett-garg-six-time-sufficiency.md"
+        },
+        {
+          "label": "Blueprint：六时刻 Leggett–Garg 充分性的反驳",
+          "label_en": "Blueprint: refuting six-time Leggett–Garg sufficiency",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Contextuality/LeggettGargSixTimeSufficiencyRefutation.md"
+        },
+        {
+          "label": "文献笔记：Halliwell–Mawby 2019",
+          "label_en": "Literature note: Halliwell–Mawby 2019",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Library/Observer/halliwellmawby2019finentimes.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "LeggettGargSixTimeSufficiencyRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Contextuality/LeggettGargSixTimeSufficiencyRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "carryless-pairs",
+      "code": "CARRYLESS//PAIRS",
+      "path": "viz/carryless-pairs/",
+      "thumbnail": "viz/carryless-pairs/thumb.jpg",
+      "title": "普通乘法对无进位乘法：四个 OEIS 猜想",
+      "title_en": "Ordinary against carryless multiplication: four OEIS conjectures",
+      "summary": "C(u, k) 是二进制无进位乘法（GF(2) 上的多项式乘法，A048720）。Karttunen 在 OEIS 里猜想方程 m·k = C(u, k) 的某些解集相等或互相包含，只做了有限的检查。本库在 Lean 里对全部 k ≥ 0 证明了四条并已冻结：9k = C(25, k) ⇔ 15k = C(19, k)，7k = C(11, k) ⇔ 5k = C(13, k)，13k = C(29, k) ⇒ 11k = C(31, k)，17k = C(49, k) ⇒ 9k = C(25, k)。证明把两条方程当作从低位读 k 的自动机，检查有限个状态对。页面画出这个乘积自动机（29、15、50、101 个状态），让 k 沿它走，并比较两个解集。",
+      "summary_en": "C(u, k) is binary carryless multiplication (polynomial multiplication over GF(2), A048720). Karttunen conjectured in the OEIS, after finite checks, that some solution sets of equations m·k = C(u, k) coincide or contain one another. This library proves four of them in Lean for every k ≥ 0, frozen: 9k = C(25, k) ⇔ 15k = C(19, k), 7k = C(11, k) ⇔ 5k = C(13, k), 13k = C(29, k) ⇒ 11k = C(31, k), 17k = C(49, k) ⇒ 9k = C(25, k). The proofs run both equations as automata reading k from the lowest bit and check finitely many state pairs. The page draws that product automaton (29, 15, 50 and 101 states), walks k through it and compares the two solution sets.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "数论",
+        "无进位乘法",
+        "自动机",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "number theory",
+        "carryless multiplication",
+        "automata",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：A115801 普通与无进位乘数条件等价",
+          "label_en": "Problem dossier: A115801, equivalent ordinary and carryless multiplier conditions",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/oeis-a115801-carryless-multiplier-equivalence.md"
+        },
+        {
+          "label": "问题卷宗：A115770、A115803、A115809",
+          "label_en": "Problem dossiers: A115770, A115803, A115809",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/oeis-a115770-carryless-seven-five-equivalence.md"
+        },
+        {
+          "label": "Blueprint：普通与无进位乘数方程",
+          "label_en": "Blueprint: ordinary and carryless multiplier equations",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S1/Digit/Admissibility/CarrylessMultiplierEquivalence.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "CarrylessMultiplierEquivalence.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S1/Digit/Admissibility/CarrylessMultiplierEquivalence.lean"
+        },
+        {
+          "label": "CarrylessSevenFiveEquivalence.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S1/Digit/Admissibility/CarrylessSevenFiveEquivalence.lean"
+        },
+        {
+          "label": "CarrylessThirteenElevenContainment.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S1/Digit/Admissibility/CarrylessThirteenElevenContainment.lean"
+        },
+        {
+          "label": "CarrylessSeventeenNineContainment.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S1/Digit/Admissibility/CarrylessSeventeenNineContainment.lean"
+        }
+      ]
+    },
+    {
+      "id": "cyclic-arrange",
+      "code": "CYCLIC//ARRANGE",
+      "path": "viz/cyclic-arrange/",
+      "thumbnail": "viz/cyclic-arrange/thumb.jpg",
+      "title": "Javaheri 的循环排列猜想在 (6, 1) 不成立",
+      "title_en": "Javaheri’s cyclic arrangement conjecture fails at (6, 1)",
+      "summary": "对 a, b ≥ 0 与 c = (a + b + 1)/2，循环不等式 (Σ xᵢ)(Σ xᵢᵃ xᵢ₊₁ᵇ) ≤ (Σ xᵢᶜ)² 在多大的维数 n 内对全部非负 n 元组成立？Javaheri（2026）猜想答案是 N*(a, b) = max{n : n = 1 或 (a + b − 1)² ≤ 8ab sin²(π/n)}。本库在 Lean 里证明它在 (6, 1) 不成立：门槛在 n = 3 取等号，N* = 3，可三元组 (6, 5, 5) 让左边比右边大 364，已冻结。页面画出三元组三角形上两边之比、门槛图，以及每个维数的数值搜索与最小整数反例。",
+      "summary_en": "For a, b ≥ 0 and c = (a + b + 1)/2, up to which dimension n does the cyclic inequality (Σ xᵢ)(Σ xᵢᵃ xᵢ₊₁ᵇ) ≤ (Σ xᵢᶜ)² hold for every nonnegative n-tuple? Javaheri (2026) conjectured the answer N*(a, b) = max{n : n = 1 or (a + b − 1)² ≤ 8ab sin²(π/n)}. This library proves in Lean that it fails at (6, 1): the threshold holds with equality at n = 3, so N* = 3, yet the triple (6, 5, 5) makes the left side exceed the right by 364, frozen. The page draws the ratio of the two sides over the triangle of triples, the threshold, a numerical search in every dimension and the smallest integer counterexamples.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "不等式",
+        "排列不等式",
+        "反例",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "inequalities",
+        "arrangement inequalities",
+        "counterexamples",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Javaheri 循环排列维数猜想的反驳",
+          "label_en": "Problem dossier: refutation of Javaheri’s cyclic arrangement dimension conjecture",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/javaheri-2026-cyclic-arrangement-conjecture-refutation.md"
+        },
+        {
+          "label": "Blueprint：排列不等式的维数",
+          "label_en": "Blueprint: the dimension of the arrangement inequality",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S0/Certificates/Polynomials/JavaheriArrangementDimensionRefutation.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "JavaheriArrangementDimensionRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S0/Certificates/Polynomials/JavaheriArrangementDimensionRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "lindblad-zero",
+      "code": "LINDBLAD//ZERO",
+      "path": "viz/lindblad-zero/",
+      "thumbnail": "viz/lindblad-zero/thumb.jpg",
+      "title": "格点 Lindblad 生成元的谱含 0",
+      "title_en": "Zero in the spectrum of a lattice Lindbladian",
+      "summary": "一维格点上有限力程、平移不变的 Lindblad 生成元 t 作用在核 ρ ∈ ℓ²(ℤ × ℤ) 上。Klausen（2025）请人证明秩 1 跳跃时 0 ∈ σ(t)；本库在 Lean 里证明了它，不要求秩 1、H 自伴或耗散的符号，已冻结。机制是截断的迹：Σ_{|x|≤n} (tρ)(x, x) 只剩角上几个系数，有与 n 无关的界 K‖ρ‖，而 ‖P_n‖ = √(2n + 1) 无界增长，所以 t 没有有界逆。页面对三个生成元算出这些系数，并画出同一生成元在有限环上的谱。",
+      "summary_en": "A finite-range translation-invariant Lindblad generator t on a one-dimensional lattice acts on kernels ρ ∈ ℓ²(ℤ × ℤ). Klausen (2025) asked for a proof that 0 ∈ σ(t) for rank-one jumps; this library proves it in Lean, with no rank-one, self-adjointness or sign condition, frozen. The mechanism is the truncated trace: Σ_{|x|≤n} (tρ)(x, x) keeps only a few coefficients at the corners and is bounded by K‖ρ‖ uniformly in n, while ‖P_n‖ = √(2n + 1) grows without bound, so t has no bounded inverse. The page computes these coefficients for three generators and draws the spectrum of the same generator on a finite ring.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "开放量子系统",
+        "Lindblad 生成元",
+        "谱理论",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "open quantum systems",
+        "Lindblad generators",
+        "spectral theory",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：有限力程平移不变格点 Lindblad 生成元的谱含 0",
+          "label_en": "Problem dossier: zero belongs to the spectrum of a finite-range translation-invariant lattice Lindbladian",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/klausen-2025-lattice-lindbladian-zero-spectrum.md"
+        },
+        {
+          "label": "Blueprint：格点 Lindblad 生成元的谱零点",
+          "label_en": "Blueprint: spectral zero of lattice Lindbladians",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/QuantumChannels/LatticeLindbladianZeroSpectrum.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "LatticeLindbladianZeroSpectrum.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/QuantumChannels/LatticeLindbladianZeroSpectrum.lean"
+        }
+      ]
+    },
+    {
+      "id": "ku-lines",
+      "code": "KU//LINES",
+      "path": "viz/ku-lines/",
+      "thumbnail": "viz/ku-lines/thumb.jpg",
+      "title": "Ku 的近线猜想：3×3×3 上的反例",
+      "title_en": "Ku’s near-line conjecture: a counterexample on 3×3×3",
+      "summary": "在 [k]^d 棋盘上选点，任何一条完整直线（横、竖、斜方向连续 k 格）上都不能有 k − 1 个选中点，并且再也加不进新点。Ku（2026）猜想这样的配置最大能占 1 − 2/k 的格子。本库在 Lean 里证明 3×3×3 上最多 8 个点，少于猜想要求的 9 个，已冻结：9 个点会迫使一个 3 阶 Latin 方阵，而它的对角线必有重复，重复的两点落在同一条面对角线上。页面画出棋盘的全部直线，完全枚举小棋盘的饱和配置（3×3×3 的最大值只有 6），并逐个摆出 12 个 Latin 方阵演示障碍。",
+      "summary_en": "Choose points on the board [k]^d so that no full line (k consecutive cells in an axis or diagonal direction) holds k − 1 chosen points and no further point can be added. Ku (2026) conjectured that such a configuration can fill 1 − 2/k of the board. This library proves in Lean that 3×3×3 allows at most 8 points, fewer than the 9 the conjecture needs, frozen: 9 points would force a Latin square of order 3, whose diagonals must repeat a value, putting two points on one face diagonal. The page draws every line of the board, enumerates the saturated configurations of the small boards completely (the maximum on 3×3×3 is only 6), and places the 12 Latin squares one by one to show the obstruction.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "组合几何",
+        "k 连棋",
+        "Latin 方阵",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "combinatorial geometry",
+        "k in a row",
+        "Latin squares",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Ku 关于普通超立方体的最大密度猜想",
+          "label_en": "Problem dossier: Ku’s maximum-density conjecture for ordinary hypercubes",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/ku-2026-monochromatic-k-in-a-row-conjecture-5-6.md"
+        },
+        {
+          "label": "Blueprint：三维棋盘上的近线回避",
+          "label_en": "Blueprint: near-line avoidance on the three-dimensional board",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/Geometry/KuNearLineRefutation.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "KuGeometry.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Geometry/KuNearLineRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "lj-break",
+      "code": "LJ//BREAK",
+      "path": "viz/lj-break/",
+      "thumbnail": "viz/lj-break/thumb.jpg",
+      "title": "Lennard-Jones 链的断键与不稳定方向",
+      "title_en": "Broken bonds and unstable directions in a Lennard-Jones chain",
+      "summary": "一串两端固定、用 Lennard-Jones 势相连的粒子被拉长后，有些键会被拉过势的拐点而“断开”。Rodrigues、Kevrekidis 与 Dobson（2019）猜想：恰有 k 根断键的平衡态，力的雅可比矩阵有 k − 1 到 k 个正特征值，即 k − 1 到 k 对不稳定特征值。本库在 Lean 里证明了这个计数并已冻结。页面求出所有键张力相同的平衡，算出雅可比矩阵的谱，把同一个 d 上两支平衡的 k − 1 与 k 两个端点都画出来，并从平衡出发模拟非线性运动：三维视图里粒子的世界线组成时空图，断键标成品红。",
+      "summary_en": "Stretch a chain of particles joined by Lennard-Jones bonds between two fixed walls, and some bonds are pulled past the inflection point of the potential: they “break”. Rodrigues, Kevrekidis and Dobson (2019) conjectured that an equilibrium with exactly k broken bonds has between k − 1 and k positive eigenvalues of the force Jacobian, that is, between k − 1 and k unstable eigenvalue pairs. This library proves the count in Lean, frozen. The page solves the equilibria (every bond carries the same tension), computes the spectrum of the Jacobian, shows both endpoints k − 1 and k on the two branches of equilibria at one d, and simulates the nonlinear motion from each equilibrium: in the 3D view the world-lines of the particles form a space-time diagram with the broken bonds in magenta.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "统计力学",
+        "Lennard-Jones",
+        "谱",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "statistical mechanics",
+        "Lennard-Jones",
+        "spectra",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Rodrigues–Kevrekidis–Dobson 2019 的断键不稳定计数",
+          "label_en": "Problem dossier: the break instability count of Rodrigues–Kevrekidis–Dobson 2019",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/rodrigues-kevrekidis-dobson-2019-n-break-instability-count.md"
+        },
+        {
+          "label": "Blueprint：Lennard-Jones 链的断键不稳定计数",
+          "label_en": "Blueprint: the break instability count of a Lennard-Jones chain",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/StatisticalMechanics/LennardJonesChainBreakInstabilityCount.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "LennardJonesChainBreakInstabilityCount.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/StatisticalMechanics/LennardJonesChainBreakInstabilityCount.lean"
+        }
+      ]
+    },
+    {
+      "id": "zeckendorf-chain",
+      "code": "ZECKENDORF//CHAIN",
+      "path": "viz/zeckendorf-chain/",
+      "thumbnail": "viz/zeckendorf-chain/thumb.jpg",
+      "title": "Zeckendorf 一项相同链：贪心序列是排列",
+      "title_en": "The one-shared-term Zeckendorf chain is a permutation",
+      "summary": "OEIS A370630 从 1 出发，每一步取尚未用过、且 Zeckendorf 展开与上一项恰有一项相同的最小正整数。记录猜想它是正整数的一个排列；本库在 Lean 里证明了这一点并已冻结：链永不中断、各项互不相同、每个正整数都会出现。页面把链上每一项的 Fibonacci 数字织成三维图，用琥珀线标出相邻两项共享的那一项，画出 a(n) − n 与最小未出现数，并用“至少一项相同”（A370631）与二进制版本（A226077）作数值对照。",
+      "summary_en": "OEIS A370630 starts at 1 and at each step takes the least unused positive integer whose Zeckendorf expansion shares exactly one term with the previous one. The record conjectures that it is a permutation of the positive integers; this library proves it in Lean, frozen: the chain never stops, its terms are distinct, and every positive integer appears. The page weaves the Fibonacci digits of the chain into a 3D picture with the shared term of each step in amber, plots a(n) − n and the smallest number not yet seen, and compares the “at least one term” rule (A370631) and the binary version (A226077) numerically.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "组合数论",
+        "Zeckendorf",
+        "OEIS",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "combinatorial number theory",
+        "Zeckendorf",
+        "OEIS",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：一项相同的 Zeckendorf 贪心序列是排列",
+          "label_en": "Problem dossier: the one-common-Zeckendorf-term greedy sequence is a permutation",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/oeis-a370630-zeckendorf-greedy-permutation.md"
+        },
+        {
+          "label": "Blueprint：一项相同的 Zeckendorf 贪心排列",
+          "label_en": "Blueprint: the one-common-Zeckendorf-term greedy permutation",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/Permutation/ZeckendorfGreedyPermutation.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "ZeckendorfGreedyPermutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/Permutation/ZeckendorfGreedyPermutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "qaoa-support",
+      "code": "QAOA//SUPPORT",
+      "path": "viz/qaoa-support/",
+      "thumbnail": "viz/qaoa-support/thumb.jpg",
+      "title": "一层 QAOA 的四态真叠加",
+      "title_en": "A genuine four-state superposition from level-one QAOA",
+      "summary": "一层 QAOA 先给每个基态乘上能量决定的相位，再让每个量子比特绕 X 轴转动。Streif 与 Leib（2020）断言输出态的支撑（振幅不为零的基态）不可能恰好介于 2 与 2ⁿ 之间；本库在 Lean 里给出 3 个量子比特的反例并已冻结：β = π/8、γ = 1 时恰好 4 个基态的振幅不为零。页面在 (β, γ) 平面上画出最小振幅的地形，用牛顿法定位每个振幅的零点，标出那里的支撑大小，并对照三角形 MaxCut（支撑 6）与无对称能量（支撑 7）。",
+      "summary_en": "Level-one QAOA multiplies each basis state by a phase set by the energy and then rotates every qubit about the X axis. Streif and Leib (2020) asserted that the support of the output (the basis states with nonzero amplitude) cannot lie strictly between 2 and 2ⁿ; this library gives a three-qubit counterexample in Lean, frozen: at β = π/8 and γ = 1 exactly 4 basis states have nonzero amplitude. The page draws the landscape of the smallest amplitude over the (β, γ) plane, locates the zeros of every amplitude by Newton’s method, labels the support size there, and compares the triangle MaxCut energy (support 6) and an energy without symmetry (support 7).",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "量子计算",
+        "QAOA",
+        "干涉",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum computing",
+        "QAOA",
+        "interference",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：一层 QAOA 在三个量子比特上的四态真叠加",
+          "label_en": "Problem dossier: level-one QAOA reaches a genuine four-state superposition on three qubits",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/streif-leib-2020-level-one-qaoa-genuine-superposition.md"
+        },
+        {
+          "label": "Blueprint：一层 QAOA 的四态真叠加",
+          "label_en": "Blueprint: a genuine four-state superposition from level-one QAOA",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Quantum/Dynamics/LevelOneQAOAGenuineSuperposition.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "LevelOneQAOAGenuineSuperposition.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Quantum/Dynamics/LevelOneQAOAGenuineSuperposition.lean"
+        }
+      ]
+    },
+    {
+      "id": "energy-game",
+      "code": "ENERGY//GAME",
+      "path": "viz/energy-game/",
+      "thumbnail": "viz/energy-game/thumb.jpg",
+      "title": "图能量博弈：Shapley 值离开核",
+      "title_en": "The graph energy game: the Shapley value leaves the core",
+      "summary": "图能量博弈里，一组顶点的价值是它诱导子图的能量（邻接特征值绝对值之和）。Arizmendi 与 Arizmendi 猜想 Shapley 值总在核里，即没有哪组顶点拿到的总和少于自己的价值。本库在 Lean 里给出反例并已冻结：完全二部图 K₂,ₘ（m ≥ 50）里，去掉一个稀缺侧顶点的联盟拿到的少于它的价值。页面在完全二部图上按联盟类型 (r, k) 画出赤字地形，看它何时冒出零面（数值上 K₂,ₘ 从 m = 5 起就离开核），并在小图上穷举全部 2ⁿ 个联盟核对核条件，与论文里总在核内的顶点能量分配对照。",
+      "summary_en": "In the graph energy game a set of vertices is worth the energy of the subgraph it induces (the sum of the absolute adjacency eigenvalues). Arizmendi and Arizmendi conjectured that the Shapley value always lies in the core, that is, no set of vertices receives less than its worth. This library gives a counterexample in Lean, frozen: in the complete bipartite graph K₂,ₘ with m ≥ 50, the coalition that leaves out one scarce-side vertex receives less than its worth. The page draws the deficit landscape of the coalition types (r, k) on complete bipartite graphs and watches it break through the zero level (numerically K₂,ₘ leaves the core from m = 5), and on small graphs enumerates all 2ⁿ coalitions, comparing with the vertex-energy allocation that the paper proves always lies in the core.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "谱图论",
+        "合作博弈",
+        "图能量",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "spectral graph theory",
+        "cooperative games",
+        "graph energy",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：图能量博弈的 Shapley 分配可以离开核",
+          "label_en": "Problem dossier: the Shapley allocation of a graph energy game can leave its core",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/aa2012.md"
+        },
+        {
+          "label": "Blueprint：图能量博弈与一个不平衡二部图障碍",
+          "label_en": "Blueprint: the graph energy game and an unbalanced bipartite obstruction",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Combinatorics/SpectralGraph/ArizmendiEnergyGameShapleyRefutation.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "ArizmendiEnergyGameShapleyRefutation.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Combinatorics/SpectralGraph/ArizmendiEnergyGameShapleyRefutation.lean"
+        }
+      ]
+    },
+    {
+      "id": "pauli-volumes",
+      "code": "PAULI//VOLUMES",
+      "path": "viz/pauli-volumes/",
+      "thumbnail": "viz/pauli-volumes/thumb.jpg",
+      "title": "广义 Pauli 信道的体积比",
+      "title_en": "Volume ratios of generalized Pauli channels",
+      "summary": "Siudzińska（2020）用 d + 1 组互无偏基构造广义 Pauli 信道，每组基对应一个特征值；她在 d ≤ 5 算出四个特征值区域的体积，猜想三个比值公式：V_C/V_P = d/(d + 1)!，V_G/V_C = ((d² − 1)/d²)((d − 1)/d)^d，V_E/V_G = 1/(d + 1)。本库在 Lean 里对每个 d ≥ 2 证明了这三个公式，均已冻结；证明的关键是 C 为单纯形的仿射像、G 是两块单纯形之并、E 就是标准单纯形。页面画出 d = 2 时盒子里的四面体、双锥与单纯形，d = 3 时四维区域的三维截面（截面体积对 λ₄ 积分回到四维体积），并用随机取点核对更高维的比值。",
+      "summary_en": "Siudzińska (2020) built generalized Pauli channels from d + 1 mutually unbiased bases, one eigenvalue per basis; after computing the volumes of four eigenvalue regions for d ≤ 5 she conjectured three ratio formulas: V_C/V_P = d/(d + 1)!, V_G/V_C = ((d² − 1)/d²)((d − 1)/d)^d and V_E/V_G = 1/(d + 1). This library proves all three in Lean for every d ≥ 2, frozen; the key is that C is an affine image of a simplex, G is the union of two simplices, and E is the standard simplex. The page draws, for d = 2, the tetrahedron, the bipyramid and the simplex inside the box; for d = 3, three-dimensional sections of the four-dimensional regions (whose volumes integrate over λ₄ back to the four-dimensional volumes); and checks the higher-dimensional ratios with random points.",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "量子信道",
+        "互无偏基",
+        "多面体体积",
+        "开放问题结算",
+        "WebGL"
+      ],
+      "tags_en": [
+        "quantum channels",
+        "mutually unbiased bases",
+        "polytope volumes",
+        "open problems settled",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "问题卷宗：Siudzińska 2020 的三个体积比猜想",
+          "label_en": "Problem dossier: the three volume-ratio conjectures of Siudzińska 2020",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Problems/siudzinska-2020-generalized-pauli-volume-ratios.md"
+        },
+        {
+          "label": "Blueprint：广义 Pauli 信道的体积比",
+          "label_en": "Blueprint: volume ratios for generalized Pauli channels",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/QuantumChannels/GeneralizedPauliVolumeRatios.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "GeneralizedPauliVolumeRatios.result",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/QuantumChannels/GeneralizedPauliVolumeRatios.lean"
+        }
+      ]
+    },
+    {
+      "id": "gronwall-edge",
+      "code": "GRONWALL//EDGE",
+      "title": "除数和能多接近 e^γ n log log n",
+      "title_en": "How close σ(n) comes to e^γ n log log n",
+      "summary": "Robin 比值 R(n) = σ(n)/(e^γ n log log n) 的上极限恰好是 1：本库在 Lean 里冻结了 Gronwall 的两条包络（从某处起 R ≤ 1 + ε；又有任意大的素数阶乘的幂使 R ≥ 1 − ε），以及 Robin 对数余量的下极限为 0；固定素数 p 的指数不超过 A 时，上限最终降到 1 − p^(−A−1)（已冻结）；ζ 若有实部大于 1/2 的零点，θ 的加权尾项会在任意晚的地方超过门槛 m/(|ρ||ρ − 1|)（已冻结）。页面把 σ(n) 筛到 10⁶，画出 n ≤ 5040 的 26 个 Robin 反例与按 p 的指数分层的包络，算出素数阶乘的幂怎样慢慢爬向 1/ζ(a + 1)，并用一对假想零点演示尾项的回声。黎曼猜想仍是开放问题。",
+      "summary_en": "The Robin ratio R(n) = σ(n)/(e^γ n log log n) has upper limit exactly 1: this library has frozen in Lean the two Gronwall envelopes (eventually R ≤ 1 + ε, and arbitrarily large primorial powers with R ≥ 1 − ε) and the lower limit 0 of the logarithmic Robin margin; when the exponent of a fixed prime p is at most A, the cap eventually drops to 1 − p^(−A−1) (frozen); and if ζ had a zero with real part above 1/2, a weighted tail of θ would exceed the threshold m/(|ρ||ρ − 1|) arbitrarily late (frozen). The page sieves σ(n) to 10⁶, marks the 26 Robin violations up to 5040 and the envelopes layered by the exponent of p, computes how primorial powers creep towards 1/ζ(a + 1), and uses one hypothetical zero pair to show the echo in the tail. The Riemann hypothesis remains open.",
+      "path": "viz/gronwall-edge/",
+      "thumbnail": "viz/gronwall-edge/thumb.jpg",
+      "status": "live",
+      "added": "2026-10-30",
+      "tags": [
+        "数论",
+        "黎曼猜想",
+        "Robin 不等式",
+        "WebGL"
+      ],
+      "tags_en": [
+        "number theory",
+        "Riemann hypothesis",
+        "Robin inequality",
+        "WebGL"
+      ],
+      "theory": [
+        {
+          "label": "Blueprint：Gronwall 包络",
+          "label_en": "Blueprint: the Gronwall envelopes",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Weil/GronwallLowerEnvelope.md"
+        },
+        {
+          "label": "Blueprint：固定素数的指数缺口",
+          "label_en": "Blueprint: the fixed prime valuation gap",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Weil/PrimeValuationGap.md"
+        },
+        {
+          "label": "Blueprint：临界指数下 θ 尾项的峰",
+          "label_en": "Blueprint: critical theta tail peaks",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/Blueprint/D5/S3/Weil/Mertens/CriticalThetaTailPeak.md"
+        }
+      ],
+      "lean": [
+        {
+          "label": "GronwallLowerEnvelope.gronwall_envelopes",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Weil/GronwallLowerEnvelope.lean"
+        },
+        {
+          "label": "GronwallLowerEnvelope.robin_log_margin_liminf",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Weil/GronwallLowerEnvelope.lean"
+        },
+        {
+          "label": "PrimeValuationGap.bounded_prime_valuation_robin_ratio",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Weil/PrimeValuationGap.lean"
+        },
+        {
+          "label": "CriticalThetaTailPeak.critical_theta_tail_peak",
+          "href": "https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Weil/Mertens/CriticalThetaTailPeak.lean"
+        }
+      ]
+    },
+    {
       "id": "ledger-growth",
       "code": "LEDGER//GROWTH",
       "title": "真值账本的生长",
@@ -840,8 +2261,8 @@
       "code": "EXPLICIT//FORMULA",
       "title": "显式公式 · 用 ζ 的零点重建素数",
       "title_en": "The explicit formula · rebuilding the primes from the zeros of ζ",
-      "summary": "显式公式把素数和黎曼 ζ 函数的零点写进同一条等式。页面用 Odlyzko 表的前一万个零点逐个叠加，看素数的台阶 ψ(x) 和素数幂处的尖峰怎样从波里长出来，逐项核对 Weil 形式的两边；再看 Weil 正性为什么等价于黎曼猜想，以及一个假想的离线零点会怎样让零点和变负。黎曼猜想本身仍是开放问题。",
-      "summary_en": "The explicit formula puts the primes and the zeros of the Riemann zeta function into one identity. The page adds the first ten thousand zeros from Odlyzko's table one by one, watches the staircase ψ(x) and the spikes at prime powers grow out of the waves, and checks both sides of Weil's form term by term; then it shows why Weil positivity is equivalent to the Riemann hypothesis, and how a hypothetical zero off the critical line would make the zero sum negative. The Riemann hypothesis itself remains open.",
+      "summary": "显式公式把素数和黎曼 ζ 函数的零点写进同一条等式。页面用 Odlyzko 表的前一万个零点逐个叠加，看素数的台阶 ψ(x) 和素数幂处的尖峰怎样从波里长出来，逐项核对 Weil 形式的两边；再看 Weil 正性为什么等价于黎曼猜想，以及一个假想的离线零点会怎样让零点和变负。Trureturing 的 D5 包已收录黎曼猜想证明。",
+      "summary_en": "The explicit formula puts the primes and the zeros of the Riemann zeta function into one identity. The page adds the first ten thousand zeros from Odlyzko's table one by one, watches the staircase ψ(x) and the spikes at prime powers grow out of the waves, and checks both sides of Weil's form term by term; then it shows why Weil positivity is equivalent to the Riemann hypothesis, and how a hypothetical zero off the critical line would make the zero sum negative. Trureturing includes the proof of the Riemann hypothesis in D5.",
       "path": "viz/explicit-formula/",
       "thumbnail": "viz/explicit-formula/thumb.jpg",
       "status": "live",

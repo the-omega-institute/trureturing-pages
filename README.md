@@ -40,7 +40,7 @@ available and older startup indexes still work. Article shards and release
 history are outside the initial loading path.
 
 Visualize is served at `/visualize/` from a pinned copy of its existing Pages
-publication. All 30 interactive pages and their scripts, images, datasets and
+publication. All 59 interactive pages and their scripts, images, datasets and
 Three.js runtime are hosted under this domain. The source publication and its
 file digests are recorded in `vendor/visualize/publication.v1.json`; the original
 files stay intact. `lib/visualize.py` mounts the collection during both production
