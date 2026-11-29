@@ -53,12 +53,11 @@
       "id": "publication-observer",
       "owner": "the-omega-institute/trureturing-pages",
       "kind": "json",
-      "url": "https://api.github.com/repos/the-omega-institute/trureturing-pages/commits/pages-sync-status",
+      "url": "https://api.github.com/repos/the-omega-institute/trureturing-pages/commits?sha=pages-sync-status&path=data/version-status.v1.json&per_page=1",
       "equals": {
-        "commit.message": "Observe served Pages release and upstream publication progress",
-        "files.0.filename": "data/version-status.v1.json"
+        "0.commit.message": "Observe served Pages release and upstream publication progress"
       },
-      "timestamp": "commit.committer.date",
+      "timestamp": "0.commit.committer.date",
       "max_age_seconds": 10800
     }
   ],

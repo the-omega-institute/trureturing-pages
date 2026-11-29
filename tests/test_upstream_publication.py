@@ -313,6 +313,59 @@ class SourcePublicationTests(unittest.TestCase):
         self.assertTrue(any('head_sha=' + B in call for call in calls))
         self.assertFalse(any('artifacts' in call or 'ci-push' in call for call in calls))
 
+    def native_release(self, source=B, digest=DIGEST, **changes):
+        tag = 'truth-release-' + digest[7:]
+        return {'tag_name': tag, 'target_commitish': source, 'draft': False, 'prerelease': False,
+                'published_at': '2026-11-29T00:00:00Z',
+                'assets': [{'name': tag + '.tar.gz', 'size': 188261434, 'state': 'uploaded'}], **changes}
+
+    def test_retired_report_caches_delegate_to_native_release_in_source_order(self):
+        upstream = GitHub(); upstream.is_ancestor = lambda a, b: a <= b
+        older = self.native_release(A, 'sha256:' + 'e' * 64, published_at='2026-11-30T00:00:00Z')
+        latest = self.native_release(B, published_at='2026-11-29T00:00:00Z')
+        selected = publication.native_release_selection(upstream, [latest, older], C)
+        self.assertFalse(selected['should_build'])
+        self.assertEqual(selected['status'], 'native-truth-release-published')
+        self.assertEqual(selected['source_commit'], B)
+        self.assertEqual(selected['native_release_digest'], DIGEST)
+        self.assertEqual(selected['consumer'], 'pages.yml')
+        self.assertNotIn('report_manifest', selected)
+
+    def test_native_delegation_rejects_incomplete_or_foreign_publications(self):
+        upstream = GitHub(); upstream.is_ancestor = lambda a, b: a <= b
+        mutations = [lambda r: r.update(draft=True), lambda r: r.update(prerelease=True),
+            lambda r: r.update(tag_name='truth-release-invalid'),
+            lambda r: r.update(target_commitish='f' * 40),
+            lambda r: r.update(target_commitish='dev'), lambda r: r.update(assets=[]),
+            lambda r: r['assets'][0].update(size=0), lambda r: r['assets'][0].update(state='new'),
+            lambda r: r['assets'].append(dict(r['assets'][0]))]
+        for mutate in mutations:
+            item = self.native_release(); mutate(item)
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                publication.native_release_selection(upstream, [item], C)
+        with self.assertRaises(ValueError): publication.native_release_selection(upstream, [], C)
+
+    def test_plan_with_no_legacy_reports_preserves_history_and_skips_exporter(self):
+        upstream, pages = GitHub(), GitHub('owner/pages')
+        upstream.dev_head = lambda: C; upstream.is_ancestor = lambda a, b: a <= b
+        upstream.releases = lambda: [self.native_release(), {'tag_name': 'lean-modules-' + B + '-report', 'prerelease': True}]
+        def get(path):
+            if path == 'actions/workflows/ci-current.yml':
+                return {'id': 7, 'path': '.github/workflows/ci-current.yml', 'state': 'active'}
+            if path == 'branches/dev': return {'protected': True}
+            if path == f'contents/.github/workflows/ci-current.yml?ref={C}':
+                return {'type': 'file', 'path': '.github/workflows/ci-current.yml'}
+            raise AssertionError('Unexpected exporter/CI query: ' + path)
+        upstream.get_json = get
+        previous = {'rejections': [{'source_commit': A, 'reason': 'retained historical rejection'}]}
+        with patch.object(publication, 'PublicationGitHub', side_effect=[upstream, pages]), \
+             patch.object(publication, 'read_outcome', return_value=previous), \
+             patch.object(publication, 'exporter_sources') as exporter:
+            selected = publication.plan('owner/pages', C)
+        self.assertEqual(selected['rejections'], previous['rejections'])
+        self.assertEqual(selected['native_release_digest'], DIGEST)
+        exporter.assert_not_called()
+
     def test_plan_uses_pinned_tools_when_exporter_is_no_longer_tracked(self):
         output = io.BytesIO()
         with tarfile.open(fileobj=output, mode='w:gz') as archive:

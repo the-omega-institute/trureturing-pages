@@ -18,6 +18,17 @@ succeeded. A verification seed supplies transport, not a replacement CI verdict.
 Removed workflow files
 cannot borrow a historical green workflow record.
 
+When upstream retires those report-cache publications and publishes complete
+native `truth-release-*` bundles instead, the adapter delegates to the existing
+`pages.yml` consumer. It checks protected-dev ancestry and the exact uploaded
+archive inventory, records `native-truth-release-published`, and skips report
+download, exporter execution and duplicate Pages-owned publication. The normal
+reconciliation action still selects the oldest missing release and performs all
+bundle, digest, provenance, Library and deployment checks. This adapter outcome
+means an upstream bundle is published; it does not claim it has been deployed.
+Missing native bundles, invalid identities and absent report/native inputs
+remain errors.
+
 A newer report whose exact CI is pending, absent, or failed does not starve an
 older successful report. Selection keeps the newer report's source and exact CI
 diagnostic, then tries the next report in source order. If none has successful
