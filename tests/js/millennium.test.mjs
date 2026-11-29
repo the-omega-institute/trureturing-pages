@@ -31,7 +31,8 @@ test('93 catalogue locations point to the same exact theory commit',()=>{
 test('source references are immutable and no completion is propagated',()=>{
  const d=seed(),p=d.problems[0],before=JSON.stringify(p);
  closure(p,['rh']); reuse(p); layout(p); commonInputs(p,'F02','F04');
- assert.equal(JSON.stringify(p),before);assert.equal(p.nodes.find(n=>n.id==='rh').state,'open');
+ assert.equal(JSON.stringify(p),before);assert.equal(p.nodes.find(n=>n.id==='rh').state,'source');
+ assert.equal(p.scientific_state,'solved');assert(p.nodes.find(n=>n.id==='rh').sources.includes('d5-rh-frozen'));
  for(const s of Object.values(d.sources).filter(s=>s.kind==='repo'))assert.match(sourceURL(s),/\/blob\/[a-f0-9]{40}\//);
 });
 test('finite closure is extensive, monotone, idempotent and reaches a structural fixed point',()=>{
@@ -99,7 +100,8 @@ test('unsafe source URLs and path traversal are rejected',()=>{
 });
 test('notebook validation is separate from graph truth, supports specification notes',()=>{
  const d=seed(),n={schema:'pages-millennium-notebook.v1',revision:d.revision,entries:{'rh:A045':{starred:true,note:'T and stability need a definition'}}};
- assert.equal(validateNotebook(n,d),n);assert.equal(d.problems[0].nodes[0].state,'open');
+ const before=JSON.stringify(d.problems[0]);
+ assert.equal(validateNotebook(n,d),n);assert.equal(JSON.stringify(d.problems[0]),before);
  assert.throws(()=>validateNotebook({...n,entries:{'rh:missing':{starred:true,note:'x'}}},d),/Invalid/);
  assert.throws(()=>validateNotebook({...n,entries:{'rh:rh':{starred:true,note:'x'.repeat(5001)}}},d),/Invalid/);
 });

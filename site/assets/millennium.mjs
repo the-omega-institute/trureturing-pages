@@ -48,7 +48,10 @@ export async function mountMillenniumEntry() {
     for (const p of data.problems) {
       const a = link('', `millennium.html?problem=${p.id}`);
       a.append(el('strong', p.title), el('span', p.id === 'rh' ? t('{0} specifications · {1} families', p.formulations.length, p.families.length) : 'Independent starter map · Repository inventory pending'));
-      if (p.scientific_state === 'solved') a.append(el('small', 'Solved in the mathematical literature: Poincare'));
+      if (p.scientific_state === 'solved') {
+        const label = p.id === 'rh' ? t("Lean proof available in D5") : t("Solved in the mathematical literature: Poincare");
+        a.append(el('small', label));
+      }
       cards.append(a);
     }
     section.append(cards, el('small', 'This manual catalogue and its candidate states do not change the Truth release. High-reuse nodes are not automatically mathematical fixed points.'));
@@ -239,15 +242,22 @@ export async function mountMillennium() {
     starBox.append(button(t("Export notes"),download));nav.append(starBox);
     const main=el('div',undefined,'mm-main'),head=el('header',undefined,'mm-heading');
     head.append(el('p','CONJECTURES / MILLENNIUM RESEARCH MAP','mm-eyebrow'),el('h1',p.title),el('p',p.summary,'mm-lede'));
-    const science=el('p',p.scientific_state==='solved'?t("Mathematical literature: solved (Poincaré) · Project formalization: not yet inventoried"):t("Mathematical literature: open problem · Project progress is recorded by the evidence below"),'mm-science');
-    science.append(document.createTextNode('　'),link(t("Original Clay problem"),sourceURL(data.sources[p.sources[0]])));head.append(science);
+    const scienceText = p.id === 'rh' ? t("Classical Riemann Hypothesis · Lean proof available in D5") :
+      p.scientific_state === 'solved' ? t("Mathematical literature: solved (Poincaré) · Project formalization: not yet inventoried") :
+      t("Mathematical literature: open problem · Project progress is recorded by the evidence below");
+    const science = el('p', scienceText, 'mm-science');
+    science.append(document.createTextNode('　'), link(t("Original Clay problem"), sourceURL(data.sources[p.sources[0]])));
+    if (p.id === 'rh') {
+      science.append(document.createTextNode('　'), link(t("Frozen D5 declaration"), sourceURL(data.sources['d5-rh-frozen'])));
+    }
+    head.append(science);
     const c=counts(p),stats=el('div',undefined,'mm-stats');
     for(const [value,label] of [[c.specifications,t("Catalogued specifications")],[c.families,t("Criterion families")],[c.states.source,t("Nodes with located source")],[c.states.candidate,t("Candidate script nodes")]]){
       const stat=el('div');stat.append(el('strong',String(value)),el('span',label));stats.append(stat);
     }
     const progress=el('section',undefined,'mm-progress');
     [[c.states.source,t("Source located"),t("Traceable to a pinned commit; not reverified on this page")],[c.states.candidate,t("Candidate bridges"),t("Candidate scripts or research connections exist; complete proofs remain pending")],[c.states.open,t("Open gaps"),t("Explicit analytic or formalization obligations")]].forEach(([value,label,note])=>{const card=el('article');card.append(el('strong',String(value)),el('span',label),el('span',note));progress.append(card);});
-    main.append(head,stats,progress,el('p',t("Curated snapshot {0} · {1}. This map has no kernel verification receipt and does not report an RH completion percentage.", data.reviewed, data.revision),'mm-boundary'));
+    main.append(head,stats,progress,el('p',t("Curated snapshot {0} · {1}. Each research route has its own evidence and open obligations.", data.reviewed, data.revision),'mm-boundary'));
     if(p.coverage==='starter')main.append(el('p',t("This is a sourced starter map of the problem structure. Source code, equivalent formulations and proof dependencies have not yet been inventoried; progress on other problems does not establish completion here."),'mm-warning'));
     const tabs=el('nav',undefined,'mm-tabs');tabs.setAttribute('aria-label',t("Research map views"));
     for(const [id,label] of [['map',t("Route DAG")],['catalogue',t("Equivalence catalogue")],['shared',t("Shared core")]]){
