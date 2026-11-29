@@ -29,7 +29,7 @@ class VisualizeTests(unittest.TestCase):
             target = output / 'visualize'
             registry = json.loads((target / 'visualizations.json').read_text())
             live = [v for v in registry['visualizations'] if v['status'] == 'live']
-            self.assertEqual(len(live), 30)
+            self.assertEqual(len(live), 59)
             for entry in live:
                 self.assertTrue((target / entry['path'] / 'index.html').is_file())
                 self.assertTrue((target / entry['thumbnail']).is_file())

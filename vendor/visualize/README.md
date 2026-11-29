@@ -1,9 +1,9 @@
 # Visualize publication consumed by Pages
 
 `site/` is the exact existing `github-pages` artifact from
-[`trureturing-visualize`, run 40727663780](https://github.com/the-omega-institute/trureturing-visualize/actions/runs/40727663780),
-at commit `2b4c5bd09b2df77533dc1886f1339b5fe24f06ea`.
-It contains 30 live visualizations. `publication.v1.json` records the artifact,
+[`trureturing-visualize`, run 46279412199](https://github.com/the-omega-institute/trureturing-visualize/actions/runs/46279412199),
+at commit `4a554f800720c8c58b89bc161e23c05398f9a15f`.
+It contains 59 live visualizations. `publication.v1.json` records the artifact,
 source commit and per-file SHA-256 hashes. `LICENSE` is copied from that revision.
 
 Pages owns hosting and adaptation under `/visualize/`. The original collection

@@ -27,7 +27,7 @@ fs.mkdirSync(output, { recursive: true });
     const registry = await (await page.request.get(base + '/visualize/visualizations.json')).json();
     const live = registry.visualizations.filter(v => v.status === 'live');
     assert.equal(await page.locator('.card').count(), live.length);
-    assert.equal(live.length, 30);
+    assert.equal(live.length, 59);
     assert.match(await page.locator('.pages-atlas-link').getAttribute('href'), /atlas\?lang=en$/);
     await page.screenshot({ path: path.join(output, 'hub-en.png') });
     for (const entry of live) {
