@@ -7,8 +7,17 @@ import yaml
 
 class WorkflowSyntaxTests(unittest.TestCase):
     def test_outreach_research_updates_wake_the_existing_pages_build(self):
-        workflow = yaml.load((Path(__file__).resolve().parents[1] / ".github/workflows/pages.yml").read_text(), Loader=yaml.BaseLoader)
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        workflow = yaml.load((root / "pages.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(workflow["on"]["repository_dispatch"]["types"], ["research-updates"])
+        selection = next(step for step in workflow['jobs']['prepare']['steps'] if step.get('id') == 'selection')
+        self.assertIn("github.event_name == 'repository_dispatch'", selection['env']['REBUILD_CURRENT'])
+        self.assertIn("github.event.action == 'research-updates'", selection['env']['REBUILD_CURRENT'])
+        self.assertIn('requested+=(--rebuild-current)', selection['run'])
+        consumers = [path.name for path in root.glob('*.yml')
+                     if 'research-updates' in yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+                     .get('on', {}).get('repository_dispatch', {}).get('types', [])]
+        self.assertEqual(consumers, ['pages.yml'])
 
     def test_workflows_parse_before_github_evaluates_branch_filters(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
