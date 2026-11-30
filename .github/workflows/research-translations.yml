@@ -9,23 +9,21 @@ on:
         required: false
   schedule:
     - cron: '47 * * * *'
+  pull_request:
+    paths: ['tools/translation-agent/**', 'lib/research_translations.py', '.github/workflows/research-translations.yml', 'tests/test_research_translation_agent.py', 'tests/test_research_translations.py', 'tests/js/research-translations.test.mjs']
 
 permissions:
   contents: read
 
 concurrency:
-  group: research-translations-zh-CN
+  group: ${{ github.event_name == 'pull_request' && format('research-translations-pr-{0}', github.event.number) || 'research-translations-zh-CN' }}
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    if: github.ref == 'refs/heads/dev'
+  check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    outputs:
-      has_work: ${{ steps.plan.outputs.has_work }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,24 +32,49 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - name: Validate translation admission and task isolation
+      - name: Check Rust pool and established translation contracts
         run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked --manifest-path tools/translation-agent/Cargo.toml
           python -m unittest tests.test_research_translation_agent tests.test_research_translations
           node --test tests/js/research-translations.test.mjs
+
+  prepare:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      has_work: ${{ steps.plan.outputs.has_work }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate translation admission and task isolation
+        run: |
+          node --test tests/js/research-translations.test.mjs
+      - name: Build the pinned Rust translation pipeline
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked --manifest-path tools/translation-agent/Cargo.toml
+          cargo +1.95.0 build --release --locked --manifest-path tools/translation-agent/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/translation-task"
+          cp tools/translation-agent/target/release/pages-translation-agent "$RUNNER_TEMP/translation-task/"
       - name: Reserve only untranslated source before starting the translation agent
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_RELEASE_DIGEST: ${{ inputs.expected_release_digest }}
         run: >-
-          python -m lib.research_translation_agent prepare
+          "$RUNNER_TEMP/translation-task/pages-translation-agent" prepare
           --expected-release-digest "$EXPECTED_RELEASE_DIGEST"
           --directory "$RUNNER_TEMP/translation-task" --github-output "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.has_work == 'true'
         with:
           name: translation-task-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/translation-task/task.json
+          path: ${{ runner.temp }}/translation-task/
           if-no-files-found: error
           retention-days: 7
       - name: Keep deferred work visible without repeating model calls
@@ -71,10 +94,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
       - uses: actions/download-artifact@v4
         with:
           name: translation-task-${{ github.run_id }}-${{ github.run_attempt }}
@@ -82,9 +101,10 @@ jobs:
       - name: Translate and independently review bounded tasks without GitHub write credentials
         env:
           RESEARCH_TRANSLATION_API_KEY: ${{ secrets.RESEARCH_TRANSLATION_API_KEY }}
-        run: >-
-          python -m lib.research_translation_agent work
-          --task "$RUNNER_TEMP/translation-task/task.json" --directory "$RUNNER_TEMP/translation-result"
+        run: |
+          chmod +x "$RUNNER_TEMP/translation-task/pages-translation-agent"
+          "$RUNNER_TEMP/translation-task/pages-translation-agent" work \
+            --task "$RUNNER_TEMP/translation-task/task.json" --directory "$RUNNER_TEMP/translation-result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -105,10 +125,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
       - uses: actions/download-artifact@v4
         with:
           name: translation-task-${{ github.run_id }}-${{ github.run_attempt }}
@@ -121,10 +137,11 @@ jobs:
         id: publication
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          python -m lib.research_translation_agent finish
-          --task "$RUNNER_TEMP/translation-task/task.json" --directory "$RUNNER_TEMP/translation-result"
-          --github-output "$GITHUB_OUTPUT"
+        run: |
+          chmod +x "$RUNNER_TEMP/translation-task/pages-translation-agent"
+          "$RUNNER_TEMP/translation-task/pages-translation-agent" finish \
+            --task "$RUNNER_TEMP/translation-task/task.json" --directory "$RUNNER_TEMP/translation-result" \
+            --github-output "$GITHUB_OUTPUT"
       - name: Refresh translated display through the existing verified Pages pipeline
         if: steps.publication.outputs.changed == 'true'
         env:

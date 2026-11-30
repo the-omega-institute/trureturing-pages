@@ -6,6 +6,15 @@ translation agent consumes released research prose and publishes reviewed
 translations. Their workflows, concurrency groups, model secrets and cost records
 are independent. Neither requires a local operator loop.
 
+The complete translation pipeline is the Rust executable in
+`tools/translation-agent`: source/cache admission, notation protection, provider
+integration, independent model review, selection, durable reservations,
+cooldown/attempt limits, two-item concurrency, atomic result checkpoints and
+compare-and-swap publication. Its Cargo lockfile and Rust 1.95.0 toolchain are
+pinned. Production jobs require no Python runtime. The old Python coordinator
+remains a compatibility reference for historical tests; no Action invokes it.
+PR checks use a separate concurrency group from production.
+
 A successful Pages deployment dispatches `research-translations.yml` with its
 exact release digest. Before any model work, the agent checks the served source
 and deployment manifest against that coordinate. An hourly check at minute 47
@@ -33,9 +42,13 @@ The workflow has three permission boundaries:
    item; partial results are checkpointed in the worker artifact and verified
    separately. Only changed, accepted cache bytes request a site refresh.
 
-The task ledger is required for model work. Initial rollout can create an empty
-ledger only when all current source text is already reviewed. A missing ledger
-with pending work fails closed for operator reconciliation. Reservation history
+Rejected drafts retain their exact review issues and previous masked translation
+in the same persistent task ledger. A later admitted attempt can correct that
+draft, instead of discarding the review and generating from scratch. Successful
+publication removes the resolved feedback. Source hashes and old cost records
+retain their existing format; migration does not reset any allowance.
+
+The task ledger is required for model work. A missing or corrupt ledger fails closed for operator reconciliation. Reservation history
 is not an expiring artifact, and neither a workflow retry nor a new source pin
 can erase the history for identical prose.
 
@@ -49,12 +62,52 @@ task identity. These bound usage and repetition, rather than setting a provider
 currency cap. Both workflows use standard public-repository hosted runners;
 model use is billed separately by its provider.
 
+`inspect --directory /path/to/inspection` reads the current published source,
+authoritative cache and durable ledger without reserving work or calling a
+model. It reports accepted/pending counts and saves the current pending pool.
+Adding `--candidates fields.json` validates corrected notation before any paid
+work.
+
+An active operator can take over the currently published pending pool immediately:
+
+```sh
+cargo build --locked --manifest-path tools/translation-agent/Cargo.toml
+tools/translation-agent/target/debug/pages-translation-agent takeover \
+  --operation operator-YYYYMMDD-task --directory /path/to/current-task
+```
+
+This is an explicit local operation using the existing NyxID login and the same
+fixed model/independent review, not a schedule wake-up or automatic budget reset.
+It reserves at most 64 pending items and 128 requests for the named operation in
+`operator_runs` before transport, and allows at most six explicit operator
+operations per unchanged text. Each invocation remains finite; Action runners
+cannot select this mode. It records its own requests without deleting or
+refunding the automatic daily history. Both modes consult the same pool and
+accepted cache. Live automatic and operator claims prevent the other mode from duplicating
+active work; claims are released only after cache publication. Actual request
+counts are checkpointed in the durable run record.
+The operation cannot be replayed under its name, and an existing local result
+file prevents model re-execution. Interrupted transport is never retried.
+
+For a correction, supply `--candidates fields.json`, an object keyed by current
+result ID with all eight Chinese fields. Local notation checks run before the
+reservation. Only one independent review request is then needed per item;
+generation provenance identifies the operator edit rather than inventing a
+model-generation receipt. Review approval is still required. Failed siblings
+remain in the pool with their issues. `publish-takeover --directory ...` can
+republish an already reviewed checkpoint after a storage conflict without
+calling the model again. Cache writes are bound to the exact previously read
+Git blob SHA, preventing an operator and Action from overwriting each other's
+accepted entries. After accepted text is saved, request the existing
+`pages.yml` rebuild-current path and verify the served Chinese cache.
+
 The model remains `gpt-6.2-sol`. Existing formula, code, numerical, quantifier and
 scope checks remain authoritative. Unreviewed or rejected translations never
 replace original text. Translations do not change mathematical source, formal
 proofs, release ownership, mail, publication decisions or upstream workflows.
 
-Run `python -m unittest tests.test_research_translation_agent
+Run `cargo test --locked --manifest-path tools/translation-agent/Cargo.toml`,
+`python -m unittest tests.test_research_translation_agent
 tests.test_research_translations tests.test_workflow_syntax` and
 `node --test tests/js/research-translations.test.mjs` for local checks. Hosted
 inspection separately establishes current public data and credential routing.
