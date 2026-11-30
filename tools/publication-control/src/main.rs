@@ -43,9 +43,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 fn main() {
-    if run().is_err() {
+    if let Err(error) = run() {
         eprintln!(
-            "::error::Could not verify Pages deployment budget; retaining the existing public deployment."
+            "::error::Could not verify Pages deployment budget; retaining the existing public deployment: {error}"
         );
         std::process::exit(1);
     }
