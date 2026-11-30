@@ -100,7 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_DIGEST: ${{ inputs.truth_release_digest || 'latest' }}
           RECONCILE: ${{ inputs.reconcile || false }}
-          REBUILD_CURRENT: ${{ inputs.rebuild_current || false }}
+          REBUILD_CURRENT: ${{ inputs.rebuild_current || (github.event_name == 'repository_dispatch' && github.event.action == 'research-updates') || false }}
         shell: bash
         run: |
           set -euo pipefail
