@@ -224,7 +224,7 @@ class TranslationAgentTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         workflow=yaml.load((root/'.github/workflows/research-translations.yml').read_text(),Loader=yaml.BaseLoader)
         self.assertNotEqual(workflow['concurrency']['group'],'display-monitor')
-        jobs=workflow['jobs'];self.assertEqual(set(jobs),{'prepare','translate','publish'})
+        jobs=workflow['jobs'];self.assertEqual(set(jobs),{'check','prepare','translate','publish'})
         self.assertEqual(jobs['translate']['permissions'],{'contents':'read'})
         for name,job in jobs.items():
             for step in job['steps']:
@@ -233,6 +233,12 @@ class TranslationAgentTests(unittest.TestCase):
                     self.assertEqual(name,'translate')
                     self.assertNotIn('GH_TOKEN',env)
                 if name!='translate':self.assertNotIn('RESEARCH_TRANSLATION_API_KEY',env)
+        for name in ('prepare', 'translate', 'publish'):
+            steps=jobs[name]['steps']
+            self.assertFalse(any('setup-python' in step.get('uses','') for step in steps))
+            commands='\n'.join(step.get('run','') for step in steps)
+            self.assertNotIn('python',commands)
+            self.assertIn('pages-translation-agent',commands)
         for step in jobs['translate']['steps']:
             if 'actions/checkout' in step.get('uses',''):
                 self.assertEqual(step['with']['persist-credentials'],'false')

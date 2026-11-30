@@ -1,0 +1,198 @@
+[
+  {
+    "source": "Use rank-1 and order-812 bounds.",
+    "masked": "Use rank-__LITERAL_3ddc2d70d278_0__ and order-__LITERAL_3ddc2d70d278_1__ bounds.",
+    "literals": [
+      [
+        "__LITERAL_3ddc2d70d278_0__",
+        "1"
+      ],
+      [
+        "__LITERAL_3ddc2d70d278_1__",
+        "812"
+      ]
+    ],
+    "candidate": "使用 rank-1 与 order-812 的界。",
+    "candidate_mask": "使用 rank-__LITERAL_3ddc2d70d278_0__ 与 order-__LITERAL_3ddc2d70d278_1__ 的界。"
+  },
+  {
+    "source": "Use two copies of the sum-3 rectangles.",
+    "masked": "Use two copies of the sum-__LITERAL_b64cb496c41f_0__ rectangles.",
+    "literals": [
+      [
+        "__LITERAL_b64cb496c41f_0__",
+        "3"
+      ]
+    ],
+    "candidate": "使用两份块和为 3 的矩形。",
+    "candidate_mask": "使用两份块和为 __LITERAL_b64cb496c41f_0__ 的矩形。"
+  },
+  {
+    "source": "For every $n>5040$, the bound $H(n)<\\tau(n)$ holds.",
+    "masked": "For every __LITERAL_318f013abaa1_0__, the bound __LITERAL_318f013abaa1_1__ holds.",
+    "literals": [
+      [
+        "__LITERAL_318f013abaa1_0__",
+        "$n>5040$"
+      ],
+      [
+        "__LITERAL_318f013abaa1_1__",
+        "$H(n)<\\tau(n)$"
+      ]
+    ],
+    "candidate": "对每个 $n>5040$，不等式 $H(n)<\\tau(n)$ 成立。",
+    "candidate_mask": "对每个 __LITERAL_318f013abaa1_0__，不等式 __LITERAL_318f013abaa1_1__ 成立。"
+  },
+  {
+    "source": "`B = Lin{L : L ⊂ {1,…,k} and |L| ≤ q}`",
+    "masked": "__LITERAL_b7cf76d6ad17_0__and__LITERAL_b7cf76d6ad17_1__",
+    "literals": [
+      [
+        "__LITERAL_b7cf76d6ad17_0__",
+        "`B = Lin{L : L ⊂ {1,…,k} "
+      ],
+      [
+        "__LITERAL_b7cf76d6ad17_1__",
+        " |L| ≤ q}`"
+      ]
+    ],
+    "candidate": "`B = Lin{L : L ⊂ {1,…,k} 且 |L| ≤ q}`",
+    "candidate_mask": "__LITERAL_b7cf76d6ad17_0__且__LITERAL_b7cf76d6ad17_1__"
+  },
+  {
+    "source": "$\\min_{i,j\\text{ distinct}} f(i,j)$",
+    "masked": "__LITERAL_b52670c57a26_0__ distinct__LITERAL_b52670c57a26_1__",
+    "literals": [
+      [
+        "__LITERAL_b52670c57a26_0__",
+        "$\\min_{i,j\\text{"
+      ],
+      [
+        "__LITERAL_b52670c57a26_1__",
+        "}} f(i,j)$"
+      ]
+    ],
+    "candidate": "$\\min_{i,j\\text{ 两两不同}} f(i,j)$",
+    "candidate_mask": "__LITERAL_b52670c57a26_0__ 两两不同__LITERAL_b52670c57a26_1__"
+  },
+  {
+    "source": "`if x ≤ y then x else y`",
+    "masked": "__LITERAL_56aaf49e5a4a_0__",
+    "literals": [
+      [
+        "__LITERAL_56aaf49e5a4a_0__",
+        "`if x ≤ y then x else y`"
+      ]
+    ],
+    "candidate": "`if x ≤ y then x else y`",
+    "candidate_mask": "__LITERAL_56aaf49e5a4a_0__"
+  },
+  {
+    "source": "`a(n) = A323884(25*n). [Conjectured by Sequence Machine in 2026]`",
+    "masked": "__LITERAL_46203507ea04_0__Conjectured by Sequence Machine in __LITERAL_46203507ea04_1____LITERAL_46203507ea04_2__",
+    "literals": [
+      [
+        "__LITERAL_46203507ea04_0__",
+        "`a(n) = A323884(25*n). ["
+      ],
+      [
+        "__LITERAL_46203507ea04_1__",
+        "2026"
+      ],
+      [
+        "__LITERAL_46203507ea04_2__",
+        "]`"
+      ]
+    ],
+    "candidate": "`a(n) = A323884(25*n). [由 Sequence Machine 于 2026 年提出此猜想]`",
+    "candidate_mask": "__LITERAL_46203507ea04_0__由 Sequence Machine 于 __LITERAL_46203507ea04_1__ 年提出此猜想__LITERAL_46203507ea04_2__"
+  },
+  {
+    "source": "The value is -3, while the previous value is −2.",
+    "masked": "The value is __LITERAL_6ac26bcd689e_0__, while the previous value is __LITERAL_6ac26bcd689e_1__.",
+    "literals": [
+      [
+        "__LITERAL_6ac26bcd689e_0__",
+        "-3"
+      ],
+      [
+        "__LITERAL_6ac26bcd689e_1__",
+        "−2"
+      ]
+    ],
+    "candidate": "该值为 -3，而先前的值为 −2。",
+    "candidate_mask": "该值为 __LITERAL_6ac26bcd689e_0__，而先前的值为 __LITERAL_6ac26bcd689e_1__。"
+  },
+  {
+    "source": "Let σ ≥ 1 and α_2 < 0.",
+    "masked": "Let __LITERAL_09647d041efa_0__ __LITERAL_09647d041efa_1__ __LITERAL_09647d041efa_2__ and __LITERAL_09647d041efa_3__ __LITERAL_09647d041efa_4__ __LITERAL_09647d041efa_5__.",
+    "literals": [
+      [
+        "__LITERAL_09647d041efa_0__",
+        "σ"
+      ],
+      [
+        "__LITERAL_09647d041efa_1__",
+        "≥"
+      ],
+      [
+        "__LITERAL_09647d041efa_2__",
+        "1"
+      ],
+      [
+        "__LITERAL_09647d041efa_3__",
+        "α_2"
+      ],
+      [
+        "__LITERAL_09647d041efa_4__",
+        "<"
+      ],
+      [
+        "__LITERAL_09647d041efa_5__",
+        "0"
+      ]
+    ],
+    "candidate": "令 σ ≥ 1 且 α_2 < 0。",
+    "candidate_mask": "令 __LITERAL_09647d041efa_0__ __LITERAL_09647d041efa_1__ __LITERAL_09647d041efa_2__ 且 __LITERAL_09647d041efa_3__ __LITERAL_09647d041efa_4__ __LITERAL_09647d041efa_5__。"
+  },
+  {
+    "source": "See https://oeis.org/A123456 for the 2026 question.",
+    "masked": "See __LITERAL_fcd5444de214_0__ for the __LITERAL_fcd5444de214_1__ question.",
+    "literals": [
+      [
+        "__LITERAL_fcd5444de214_0__",
+        "https://oeis.org/A123456"
+      ],
+      [
+        "__LITERAL_fcd5444de214_1__",
+        "2026"
+      ]
+    ],
+    "candidate": null,
+    "candidate_mask": null
+  },
+  {
+    "source": "```if x < 2 then x else 3```",
+    "masked": "__LITERAL_9e2033267937_0__",
+    "literals": [
+      [
+        "__LITERAL_9e2033267937_0__",
+        "```if x < 2 then x else 3```"
+      ]
+    ],
+    "candidate": "```if x < 2 then x else 3```",
+    "candidate_mask": "__LITERAL_9e2033267937_0__"
+  },
+  {
+    "source": "For $\\nu\\frac{c+\\nu}{2}\\le N_2(\\sigma)\\le\\frac{\\nu}{2}$, the bound holds.",
+    "masked": "For __LITERAL_d90403c56985_0__, the bound holds.",
+    "literals": [
+      [
+        "__LITERAL_d90403c56985_0__",
+        "$\\nu\\frac{c+\\nu}{2}\\le N_2(\\sigma)\\le\\frac{\\nu}{2}$"
+      ]
+    ],
+    "candidate": "对于 $\\nu\\frac{c+\\nu}{2}\\le N_2(\\sigma)\\le\\frac{\\nu}{2}$，此界成立。",
+    "candidate_mask": "对于 __LITERAL_d90403c56985_0__，此界成立。"
+  }
+]

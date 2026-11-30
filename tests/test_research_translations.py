@@ -39,6 +39,12 @@ class Client:
 
 
 class PublishedSourceTests(unittest.TestCase):
+    def test_sum_number_modifier_cannot_become_a_negative_block_sum(self):
+        original='Use two copies of the sum-3 rectangles.'
+        good='使用两份块和为 3 的矩形。'
+        mask_candidate(original,good)
+        with self.assertRaises(ValueError):mask_candidate(original,good.replace('3','-3'))
+
     def test_mutually_consistent_old_cdn_views_cannot_satisfy_new_release_dispatch(self):
         old = example()
         new = {**old, 'truth_release_digest':'sha256:'+'b'*64, 'source_commit':'b'*40}
@@ -521,7 +527,7 @@ class ResearchTranslationTests(unittest.TestCase):
         import yaml
         root=Path(__file__).resolve().parents[1]
         workflow=yaml.load((root/'.github/workflows/research-translations.yml').read_text(),Loader=yaml.BaseLoader)
-        self.assertEqual(set(workflow['on']),{'workflow_dispatch','schedule'})
+        self.assertEqual(set(workflow['on']),{'workflow_dispatch','schedule','pull_request'})
         self.assertIn("refs/heads/dev",workflow['jobs']['prepare']['if'])
         pages=yaml.load((root/'.github/workflows/pages.yml').read_text(),Loader=yaml.BaseLoader)
         dispatch=pages['jobs']['request-translations']
