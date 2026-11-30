@@ -9,3 +9,5 @@ artifacts/
 .fkst/machine-profile.toml
 .DS_Store
 __pycache__/
+
+/tools/publication-control/target/

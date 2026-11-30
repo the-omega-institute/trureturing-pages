@@ -35,7 +35,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      allow_deploy: ${{ steps.gate.outputs.allow_deploy }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Read actual deployment budget in Rust
+        id: gate
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml
   prepare:
+    needs: admission
+    if: needs.admission.outputs.allow_deploy == 'true'
+
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:

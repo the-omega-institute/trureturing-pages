@@ -155,3 +155,14 @@ The port and projector live under `src/Trureturing.Pages.Core`; the CLI lives un
 `src/Trureturing.Pages.Cli`. See [`docs/TRUTH_RELEASE_CONSUMPTION.md`](docs/TRUTH_RELEASE_CONSUMPTION.md).
 The legacy Python projection remains a migration oracle until the upstream adapter is
 wired, and it does not own the new consumption contract.
+
+Publication admission is a native Rust control in `tools/publication-control`.
+The existing exclusive Pages workflow checks actual `github-pages` deployments
+before preparing another build, admits fewer than ten created deployments in a
+rolling hour and refuses admission when the inventory cannot be verified. No
+force override can bypass the gate. A deferred run leaves the current deployment
+intact; the existing reconciliation/presentation timers supply the next wake-up.
+The shared display monitor also pins the Rust observation and incident-admission
+implementation. Content acquisition, reconciliation and projection still have
+Python implementations; these are an explicit remaining migration, not hidden
+behind a Rust wrapper.
