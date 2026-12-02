@@ -14,7 +14,10 @@ pub trait Reader {
 fn workflow_id(reader: &mut impl Reader, repo: &str, file: &str) -> Result<u64, String> {
     let metadata = reader.get(&format!("repos/{repo}/actions/workflows/{file}"))?;
     if metadata["path"] != format!(".github/workflows/{file}") || metadata["state"] != "active" {
-        return Err("workflow identity is unavailable".into());
+        return Err(format!(
+            "workflow {file} is unavailable (state: {})",
+            metadata["state"]
+        ));
     }
     metadata["id"]
         .as_u64()
@@ -33,6 +36,32 @@ fn recent(value: &Value, now: DateTime<Utc>, seconds: i64) -> Result<bool, Strin
     Ok(t <= now + Duration::minutes(5) && t >= now - Duration::seconds(seconds))
 }
 
+pub fn monitor_ready(reader: &mut impl Reader, now: DateTime<Utc>) -> Result<bool, String> {
+    let id = workflow_id(reader, PAGES, "pipeline-health.yml")?;
+    let listing = reader.get(&format!(
+        "repos/{PAGES}/actions/workflows/{id}/runs?per_page=1"
+    ))?;
+    let run = listing["workflow_runs"]
+        .as_array()
+        .and_then(|rows| rows.first())
+        .ok_or("health run missing")?;
+    if run["path"] != ".github/workflows/pipeline-health.yml"
+        || run["head_repository"]["full_name"] != PAGES
+    {
+        return Err("foreign health run".into());
+    }
+    if run["status"] == "completed" {
+        return Ok(true);
+    }
+    let created = date(&run["created_at"])?;
+    if created > now + Duration::minutes(5) {
+        return Err("future health run".into());
+    }
+    // A normal running observation is not a fault. A job stuck beyond its
+    // ten-minute timeout plus dispatch margin remains eligible for diagnosis.
+    Ok(created < now - Duration::minutes(15))
+}
+
 pub fn workflow(
     reader: &mut impl Reader,
     repo: &str,
@@ -45,7 +74,7 @@ pub fn workflow(
     // real failure. A running retry cannot erase the last completed failure.
     for page in 1..=3 {
         let listing = reader.get(&format!(
-            "repos/{repo}/actions/workflows/{workflow_id}/runs?branch=dev&status=completed&exclude_pull_requests=true&per_page=100&page={page}"
+            "repos/{repo}/actions/workflows/{workflow_id}/runs?per_page=100&page={page}"
         ))?;
         let runs = listing["workflow_runs"]
             .as_array()
@@ -55,7 +84,12 @@ pub fn workflow(
         }
         for run in runs {
             if run["head_branch"] != "dev"
-                || run["path"] != format!(".github/workflows/{file}")
+                || run["status"] != "completed"
+                || run["event"] == "pull_request"
+            {
+                continue;
+            }
+            if run["path"] != format!(".github/workflows/{file}")
                 || run["head_repository"]["full_name"] != repo
                 || run["status"] != "completed"
                 || run["event"] == "pull_request"
@@ -137,8 +171,10 @@ pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Resu
     let mut failures = Vec::new();
     let mut inspected = 0;
     let pages_workflow = workflow_id(reader, PAGES, "pages.yml")?;
-    for conclusion in ["failure", "timed_out"] {
-        let inventory=reader.get(&format!("repos/{PAGES}/actions/workflows/{pages_workflow}/runs?branch=dev&status={conclusion}&exclude_pull_requests=true&per_page=100"))?;
+    for page in 1..=3 {
+        let inventory = reader.get(&format!(
+            "repos/{PAGES}/actions/workflows/{pages_workflow}/runs?per_page=100&page={page}"
+        ))?;
         let runs = inventory["workflow_runs"]
             .as_array()
             .ok_or("failure inventory missing")?;
@@ -147,9 +183,14 @@ pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Resu
         }
         for run in runs {
             if run["head_branch"] != "dev"
-                || run["path"] != ".github/workflows/pages.yml"
+                || run["status"] != "completed"
+                || run["event"] == "pull_request"
+                || !matches!(run["conclusion"].as_str(), Some("failure" | "timed_out"))
+            {
+                continue;
+            }
+            if run["path"] != ".github/workflows/pages.yml"
                 || run["head_repository"]["full_name"] != PAGES
-                || run["conclusion"] != conclusion
             {
                 return Err("build failure source mismatch".into());
             }
@@ -179,13 +220,14 @@ pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Resu
                 break;
             }
         }
-        // Never infer recovery if a full inventory cannot reach the last deployment.
-        if failures.is_empty()
-            && runs.len() == 100
-            && runs
+        let covered = runs.len() < 100
+            || runs
                 .iter()
-                .all(|r| date(&r["updated_at"]).is_ok_and(|t| t > time))
-        {
+                .any(|r| date(&r["updated_at"]).is_ok_and(|t| t <= time));
+        if covered || !failures.is_empty() {
+            break;
+        }
+        if page == 3 {
             return Err("build failures exceed observation coverage".into());
         }
     }
@@ -277,13 +319,14 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const FILES: [&str; 6] = [
+    const FILES: [&str; 7] = [
         "pages.yml",
         "sync-upstream.yml",
         "reconcile-truth-releases.yml",
         "research-translations.yml",
         "refresh-presentation.yml",
         "truth-release-publish.yml",
+        "pipeline-health.yml",
     ];
     struct Fake {
         runs: Vec<Value>,
@@ -297,9 +340,6 @@ mod tests {
             }
             if path.contains("/deployments/1/statuses?") {
                 return Ok(json!([{"state":"success","created_at":"2026-12-02T14:45:00Z"}]));
-            }
-            if path.contains("status=failure&") || path.contains("status=timed_out&") {
-                return Ok(json!({"workflow_runs":[]}));
             }
             if path.contains("/jobs?") {
                 return Ok(
@@ -475,14 +515,8 @@ mod tests {
                 if path.contains("/deployments/1/statuses?") {
                     return Ok(json!([{"state":"success","created_at":self.built_at}]));
                 }
-                if path.contains("status=failure&") {
-                    let mut row = run(2, "failure");
-                    row["path"] = ".github/workflows/pages.yml".into();
-                    row["head_repository"] = json!({"full_name":PAGES});
-                    return Ok(json!({"workflow_runs":[row]}));
-                }
                 Fake {
-                    runs: vec![run(3, "success")],
+                    runs: vec![run(3, "success"), run(2, "failure")],
                     reads: 0,
                 }
                 .get(path)
@@ -520,5 +554,22 @@ mod tests {
         ] {
             assert!(workflow(&mut Metadata(metadata), PAGES, "pages.yml", now(), None).is_err());
         }
+    }
+
+    #[test]
+    fn running_observation_defers_models_but_stuck_jobs_remain_visible() {
+        let mut running = run(1, "success");
+        running["status"] = "in_progress".into();
+        running["created_at"] = "2026-12-02T14:55:00Z".into();
+        let mut reader = Fake {
+            runs: vec![running],
+            reads: 0,
+        };
+        assert!(!monitor_ready(&mut reader, now()).unwrap());
+        reader.runs[0]["created_at"] = "2026-12-02T14:00:00Z".into();
+        assert!(monitor_ready(&mut reader, now()).unwrap());
+        reader.runs[0]["status"] = "completed".into();
+        reader.runs[0]["conclusion"] = "failure".into();
+        assert!(monitor_ready(&mut reader, now()).unwrap());
     }
 }

@@ -64,7 +64,7 @@
       "id": "pipeline-health",
       "owner": "the-omega-institute/trureturing-pages",
       "kind": "json",
-      "url": "https://api.github.com/repos/the-omega-institute/trureturing-pages/actions/workflows/438527541/runs?branch=dev&status=completed&exclude_pull_requests=true&per_page=1",
+      "url": "https://api.github.com/repos/the-omega-institute/trureturing-pages/actions/workflows/438527541/runs?per_page=1",
       "equals": {
         "workflow_runs.0.conclusion": "success",
         "workflow_runs.0.path": ".github/workflows/pipeline-health.yml"
