@@ -133,8 +133,9 @@ The publication observation must itself be fresh and confirm the current served
 digest matches the newest published digest. A separate upstream result reads the
 existing upstream `truth-release-publish.yml` workflow and the contract's
 seven-day inactivity threshold. It reports upstream failure without admitting
-an unrelated downstream model repair. A later actual publication supersedes an
-older failed producer attempt. These are operational JSON and Action summaries;
+an unrelated downstream model repair. A later actual publication for the exact
+failed source supersedes that producer failure; a historical backfill cannot.
+These are operational JSON and Action summaries;
 they add no public navigation or status page and do not mutate upstream.
 
 The downstream monitor checks the health workflow's conclusion and heartbeat;

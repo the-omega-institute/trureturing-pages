@@ -85,9 +85,19 @@ impl GitHub {
     fn publish(&mut self, report: &Value) -> Result<(), String> {
         let old = match self.content(PATH) {
             Ok((envelope, value)) => {
-                if value["schema_version"] != "pages-pipeline-health.v1"
-                    || value["observed_at"].as_str() > report["observed_at"].as_str()
-                {
+                let previous = chrono::DateTime::parse_from_rfc3339(
+                    value["observed_at"]
+                        .as_str()
+                        .ok_or("diagnostic timestamp missing")?,
+                )
+                .map_err(|_| "invalid diagnostic timestamp")?;
+                let current = chrono::DateTime::parse_from_rfc3339(
+                    report["observed_at"]
+                        .as_str()
+                        .ok_or("new observation time missing")?,
+                )
+                .map_err(|_| "invalid new observation time")?;
+                if value["schema_version"] != "pages-pipeline-health.v1" || previous > current {
                     return Err("refusing to replace an invalid or newer diagnostic".into());
                 }
                 Some(

@@ -131,7 +131,24 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
     // Use the existing contract's seven-day inactivity signal. Source
     // movement alone does not establish a failed publication.
     let freshness = recent(&status["upstream"]["latest_published_at"], now, 604800);
-    if let Ok(published) = date(&status["upstream"]["latest_published_at"])
+    let failure_source = upstream["source_commit"].as_str();
+    // A late historical/backfill publication must not clear a failed newer
+    // source. Only a published bundle for this exact producer source can do so.
+    let source_published = failure_source.is_some_and(|source| {
+        status["releases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|release| {
+                release["source_commit"] == source
+                    && release["stages"]["published"] == true
+                    && date(&release["published_at"]).is_ok_and(|published| {
+                        date(&upstream["updated_at"]).is_ok_and(|completed| published > completed)
+                    })
+            })
+    });
+    if source_published
+        && let Ok(published) = date(&status["upstream"]["latest_published_at"])
         && let Ok(completed) = date(&upstream["updated_at"])
         && published > completed
     {
@@ -191,7 +208,7 @@ mod tests {
         "2026-12-02T15:00:00Z".parse().unwrap()
     }
     fn run(id: u64, conclusion: &str) -> Value {
-        json!({"id":id,"head_branch":"dev","event":"workflow_dispatch","status":"completed","conclusion":conclusion,"updated_at":"2026-12-02T14:30:00Z"})
+        json!({"id":id,"head_sha":"a".repeat(40),"head_branch":"dev","event":"workflow_dispatch","status":"completed","conclusion":conclusion,"updated_at":"2026-12-02T14:30:00Z"})
     }
     fn status() -> Value {
         let digest = format!("sha256:{}", "a".repeat(64));
@@ -305,6 +322,10 @@ mod tests {
         };
         let mut status = status();
         status["upstream"]["latest_published_at"] = "2026-12-02T14:45:00Z".into();
+        assert_eq!(inspect(&mut reader, &status, now())["upstream_ok"], false);
+        status["releases"] = json!([{"source_commit":"b".repeat(40),"stages":{"published":true},"published_at":"2026-12-02T14:45:00Z"}]);
+        assert_eq!(inspect(&mut reader, &status, now())["upstream_ok"], false);
+        status["releases"][0]["source_commit"] = "a".repeat(40).into();
         assert_eq!(inspect(&mut reader, &status, now())["upstream_ok"], true);
     }
 }
