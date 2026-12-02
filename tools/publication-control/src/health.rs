@@ -45,7 +45,8 @@ pub fn monitor_ready(reader: &mut impl Reader, now: DateTime<Utc>) -> Result<boo
         .as_array()
         .and_then(|rows| rows.first())
         .ok_or("health run missing")?;
-    if run["path"] != ".github/workflows/pipeline-health.yml"
+    if run["head_branch"] != "dev"
+        || run["path"] != ".github/workflows/pipeline-health.yml"
         || run["head_repository"]["full_name"] != PAGES
     {
         return Err("foreign health run".into());
