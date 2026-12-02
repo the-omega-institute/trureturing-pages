@@ -5,7 +5,18 @@
   if (!runtime) return;
   const base = new URL('../', document.currentScript.src);
   const requested = new URLSearchParams(location.search).get('lang');
-  if (requested === 'zh-CN') runtime.setLang('zh');
+  runtime.setLang(requested === 'zh-CN' || requested === 'zh' ? 'zh' : 'en');
+  function languageURL(url) {
+    if (runtime.lang() === 'en') url.searchParams.delete('lang');
+    else url.searchParams.set('lang', 'zh-CN');
+    return url;
+  }
+  function cleanLocation() {
+    const url = languageURL(new URL(location.href));
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+  }
+  cleanLocation();
+  runtime.onLang(cleanLocation);
   const home = document.querySelector('.hub .top .status');
   let atlas;
   if (home) {
@@ -16,8 +27,7 @@
   function updateHome() {
     if (!atlas) return;
     const url = new URL('../atlas', base);
-    url.searchParams.set('lang', runtime.lang() === 'zh' ? 'zh-CN' : 'en');
-    atlas.href = url.href;
+    atlas.href = languageURL(url).href;
     atlas.textContent = runtime.L('← 理论图谱', '← Atlas');
   }
   updateHome();
@@ -28,8 +38,7 @@
     if (!anchor) return;
     const url = new URL(anchor.href);
     if (url.origin === base.origin && url.pathname.startsWith(base.pathname)) {
-      url.searchParams.set('lang', runtime.lang());
-      anchor.href = url.href;
+      anchor.href = languageURL(url).href;
     }
   }, true);
 })();

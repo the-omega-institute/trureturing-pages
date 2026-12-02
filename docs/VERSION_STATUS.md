@@ -117,6 +117,34 @@ observer is still publishing. The commit timestamp is an observer heartbeat,
 not evidence that a new release was deployed or that an observation is fresh;
 those facts remain in the validated status content and served receipts.
 
+`pipeline-health.yml` runs the Pages-owned Rust `pages-pipeline-health` binary
+hourly and after each completed Pages deployment workflow. Completion wakes the
+display monitor; its independent timer also detects a stopped health observer.
+It publishes `data/pipeline-health.v1.json` to the existing diagnostic branch,
+independently of the public deployment. It checks the latest decisive completed
+run for deployment, upstream consumption, reconciliation, translation and
+presentation refresh. Cancelled/skipped runs cannot mask a preceding failure,
+and an in-progress retry does not clear it. Hourly workers have a three-hour
+heartbeat; the six-hour presentation refresh has an eight-hour heartbeat.
+Reads use three attempts, a 20-second timeout, 4 MiB response bounds and at most
+three pages of workflow history. Unknown or stale evidence is unhealthy.
+
+The publication observation must itself be fresh and confirm the current served
+digest matches the newest published digest. A separate upstream result reads the
+existing upstream `truth-release-publish.yml` workflow and the contract's
+seven-day inactivity threshold. It reports upstream failure without admitting
+an unrelated downstream model repair. A later actual publication supersedes an
+older failed producer attempt. These are operational JSON and Action summaries;
+they add no public navigation or status page and do not mutate upstream.
+
+The downstream monitor checks the health workflow's conclusion and heartbeat;
+the workflow summary and diagnostic JSON retain exact run/failed-step evidence.
+The workflow fails for downstream faults and warns separately for upstream faults.
+Recovery scope includes
+the existing preview, integration and rendering modules, their regression tests
+and the native publication controls. Workflow/security configuration remains
+outside automatic model edits. The shared incident/model limits are unchanged.
+
 ## Workflow and offline use
 
 `pages.yml` observes status after preflight even if no release is eligible, and

@@ -1,6 +1,6 @@
 import { archivedNodeURL } from './library-routes.mjs';
 /** A self-contained presentation of pinned Pages evidence, with links into the full product. */
-import { ready, t, locale } from './i18n.mjs';
+import { ready, t, locale, languageURL } from './i18n.mjs';
 await ready;
 const PUBLIC = 'https://the-omega-institute.github.io/trureturing-pages/';
 const REPO = 'https://github.com/the-omega-institute/trureturing/';
@@ -19,9 +19,8 @@ const svg = (tag, attrs = {}) => {
 };
 const siteURL = (path, hash = '') => {
   const url = new URL(path, PUBLIC);
-  if (!path.endsWith('.json')) url.searchParams.set('lang', locale);
   if (hash) url.hash = hash;
-  return url.href;
+  return languageURL(url.href, locale, PUBLIC);
 };
 const link = (text, href, cls = 'inspector-secondary') => {
   const a = element('a', t(text), cls);

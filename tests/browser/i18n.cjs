@@ -56,7 +56,7 @@ const route = path => root + path;
     assert.match((await page.locator('#mm-detail .mm-relation small').allTextContents()).join(' '), /该族包含此表述/);
     assert.match(await page.locator('[data-mm-node="A045"] title').textContent(), /等价表述规格/);
     await page.locator('.site-language select').selectOption('en');
-    await page.waitForURL('**lang=en#details');await page.locator('.mm-heading h1').waitFor();
+    await page.waitForURL(u => !u.searchParams.has('lang') && u.hash === '#details');await page.locator('.mm-heading h1').waitFor();
     assert.equal(await page.locator('#mm-detail h2').innerText(),title);
     await page.getByRole('button',{name:'Shared core',exact:true}).click();
     await page.locator('[data-mm-node="zeros"]').click();
@@ -81,8 +81,8 @@ const route = path => root + path;
     await page.locator('body > header nav a[href*="research"]').click();await page.locator('.site-language select').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('lang'),'zh-CN');
     assert.equal(await page.locator('body > header nav [aria-current="page"]').innerText(),'研究动态');
-    // A language preference survives direct navigation without a lang parameter.
-    await open('millennium.html?problem=navier-stokes');assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');
+    // Clean URLs always select the default English interface, including shared links.
+    await open('millennium.html?problem=navier-stokes');assert.equal(await page.locator('html').getAttribute('lang'),'en');
     for(const width of [1440,900,700,390]) {
       await page.setViewportSize({width,height:900});
       const control=await page.locator('.site-language').boundingBox();assert.ok(control.x>=0&&control.x+control.width<=width);
@@ -97,7 +97,7 @@ const route = path => root + path;
     await blocked.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new Error('blocked')}}));
     const bp=await blocked.newPage();await bp.goto(route('millennium.html?problem=navier-stokes&lang=zh-CN'));await bp.locator('.mm-heading').waitFor();
     assert.equal(await bp.locator('html').getAttribute('lang'),'zh-CN');assert.match(await bp.locator('#mm-message').innerText(),/不可用/);
-    await bp.locator('.site-language select').selectOption('en');await bp.waitForURL('**lang=en');await bp.locator('.mm-heading').waitFor();
+    await bp.locator('.site-language select').selectOption('en');await bp.waitForURL(u => !u.searchParams.has('lang'));await bp.locator('.mm-heading').waitFor();
     assert.equal(await bp.locator('html').getAttribute('lang'),'en');await blocked.close();
     const failure=await browser.newContext(),fp=await failure.newPage();
     await fp.route('**/assets/locales/zh-CN.json*',r=>r.fulfill({status:503,body:'unavailable'}));
