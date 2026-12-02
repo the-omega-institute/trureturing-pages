@@ -4,13 +4,11 @@ export const LOCALES = Object.freeze({ en: 'English', 'zh-CN': '中文' });
 const STORAGE_KEY = 'trureturing.language.v1';
 const base = new URL('../', import.meta.url);
 let dictionary = {}, reverse = new Map();
-export function chooseLocale(href, stored) {
+export function chooseLocale(href) {
   const requested = new URL(href).searchParams.get('lang');
-  return Object.hasOwn(LOCALES, requested) ? requested : Object.hasOwn(LOCALES, stored) ? stored : 'en';
+  return Object.hasOwn(LOCALES, requested) ? requested : 'en';
 }
-let stored;
-try { if (typeof document !== 'undefined') stored = globalThis.localStorage?.getItem(STORAGE_KEY); } catch { /* URL works without storage. */ }
-export let locale = chooseLocale(globalThis.location?.href || base.href, stored);
+export let locale = chooseLocale(globalThis.location?.href || base.href);
 export function t(key, ...values) {
   if (typeof key !== 'string') return key;
   const text = locale !== 'en' && Object.hasOwn(dictionary, key) ? dictionary[key] : key;
@@ -32,7 +30,8 @@ export function languageURL(href, language, root = base.href) {
   const url = new URL(href, root);
   if (!Object.hasOwn(LOCALES, language) || !isPageURL(url.href, root)) return url.href;
   const destination = new URL(pageURL(url.href, root));
-  destination.searchParams.set('lang', language);
+  if (language === 'en') destination.searchParams.delete('lang');
+  else destination.searchParams.set('lang', language);
   return destination.href;
 }
 let loadFailed = false;
@@ -48,7 +47,7 @@ export const ready = (async () => {
   }
   if (typeof document !== 'undefined') {
     document.documentElement.lang = locale;
-    // A shared language URL also becomes the preference for later direct visits.
+    // Retain the preference for other consumers; this site's URL determines its language.
     if (!loadFailed && Object.hasOwn(LOCALES, new URL(location.href).searchParams.get('lang'))) {
       try { localStorage.setItem(STORAGE_KEY, locale); } catch { /* Navigation still carries lang. */ }
     }
@@ -89,7 +88,7 @@ function install() {
     select.value = locale;
     select.addEventListener('change', () => {
       try { localStorage.setItem(STORAGE_KEY, select.value); } catch { /* Keep preference in the URL. */ }
-      const url = new URL(location.href); url.searchParams.set('lang', select.value); location.assign(url.href);
+      location.assign(languageURL(location.href, select.value));
     });
     label.append(select); tools.append(label); header.append(tools);
     if (loadFailed) { const message = document.createElement('span'); message.className = 'language-warning'; message.setAttribute('role', 'status'); message.textContent = 'Translation unavailable; showing English.'; header.after(message); }
@@ -109,7 +108,7 @@ function install() {
   }, true);
 }
 if (typeof document !== 'undefined') {
-  const clean = pageURL(location.href);
+  const clean = languageURL(location.href, locale);
   if (clean !== location.href) history.replaceState(history.state, '', clean);
   await ready;
   if (locale !== 'en' && document.title) {

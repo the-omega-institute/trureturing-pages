@@ -4,11 +4,21 @@ import { readFileSync } from 'node:fs';
 import { chooseLocale, languageURL, localizeData, t } from '../../site/assets/i18n.mjs';
 import {pageURL} from '../../site/assets/page-urls.mjs';
 const root = 'https://the-omega-institute.github.io/trureturing-pages/';
-test('English is the default; explicit supported locale overrides storage', () => {
+test('English URLs are deterministic even after a previous Chinese visit', () => {
   assert.equal(chooseLocale(root), 'en');
-  assert.equal(chooseLocale(root, 'zh-CN'), 'zh-CN');
+  assert.equal(chooseLocale(root, 'zh-CN'), 'en');
+  assert.equal(chooseLocale(root + '?lang=zh-CN', 'en'), 'zh-CN');
   assert.equal(chooseLocale(root + '?lang=en', 'zh-CN'), 'en');
   assert.equal(chooseLocale(root + '?lang=unknown', 'unknown'), 'en');
+});
+test('English links and legacy English URLs omit lang while preserving coordinates', () => {
+  for (const scope of ['https://www.trureturing.org/', root]) {
+    for (const lang of ['', '&lang=en', '&lang=zh-CN', '&lang=en&lang=en']) {
+      assert.equal(languageURL(scope + 'research.html?q=tensor' + lang + '#paper', 'en', scope),
+        scope + 'research?q=tensor#paper');
+    }
+    assert.equal(languageURL(scope + 'index.html?lang=en#explore', 'en', scope), scope + '#explore');
+  }
 });
 test('language navigation retains graph, release, search and hash coordinates', () => {
   const u = new URL(languageURL(root + 'millennium.html?problem=rh&node=A045&family=F08&view=map&specs=1&q=5040#details', 'zh-CN', root));

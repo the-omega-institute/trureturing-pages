@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
   workflow_run:
-    workflows: ['Deploy truth-release DAG to GitHub Pages']
+    workflows: ['Observe Pages pipeline health']
     types: [completed]
 permissions:
   contents: write

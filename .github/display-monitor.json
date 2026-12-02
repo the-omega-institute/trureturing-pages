@@ -59,6 +59,17 @@
       },
       "timestamp": "0.commit.committer.date",
       "max_age_seconds": 10800
+    },
+    {
+      "id": "pipeline-health",
+      "owner": "the-omega-institute/trureturing-pages",
+      "kind": "json",
+      "url": "https://api.github.com/repos/the-omega-institute/trureturing-pages/actions/workflows/pipeline-health.yml/runs?branch=dev&status=completed&exclude_pull_requests=true&per_page=1",
+      "equals": {
+        "workflow_runs.0.conclusion": "success"
+      },
+      "timestamp": "workflow_runs.0.updated_at",
+      "max_age_seconds": 10800
     }
   ],
   "browser": [
@@ -72,10 +83,10 @@
     "the-omega-institute/trureturing-pages": {
       "branch": "dev",
       "paths": [
-        "site/assets/",
-        "site/index.html",
-        "lib/research_updates.py",
-        "lib/research_news.py"
+        "site/",
+        "lib/",
+        "tests/",
+        "tools/publication-control/src/"
       ],
       "verify": [
         [
@@ -100,10 +111,18 @@
           "bash",
           "-c",
           "node --test tests/js/*.test.mjs"
+        ],
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "--manifest-path",
+          "tools/publication-control/Cargo.toml"
         ]
       ],
       "auto_merge": true,
-      "github_service": "display-pages-github"
+      "github_service": "display-pages-github",
+      "instructions": "Keep new pipeline orchestration, state, retries, provider integration and validation in Rust. Adapt existing upstream artifacts downstream; never modify upstream publication or workflow/security configuration. Diagnose failed workflows from their exact run and failed step before changing display code."
     },
     "the-omega-institute/trureturing-outreach-engine": {
       "branch": "main",

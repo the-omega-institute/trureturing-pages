@@ -28,7 +28,7 @@ fs.mkdirSync(output, { recursive: true });
     const live = registry.visualizations.filter(v => v.status === 'live');
     assert.equal(await page.locator('.card').count(), live.length);
     assert.equal(live.length, 59);
-    assert.match(await page.locator('.pages-atlas-link').getAttribute('href'), /atlas\?lang=en$/);
+    assert.match(await page.locator('.pages-atlas-link').getAttribute('href'), /\/atlas$/);
     await page.screenshot({ path: path.join(output, 'hub-en.png') });
     for (const entry of live) {
       await page.goto(base + '/visualize/' + entry.path + '?lang=en', { waitUntil: 'domcontentloaded' });
@@ -60,7 +60,7 @@ fs.mkdirSync(output, { recursive: true });
     await page.locator('.card h3 a').first().click();
     await page.waitForFunction(() => window.TRV && TRV.lang() === 'zh');
     assert.equal(new URL(page.url()).origin, new URL(base).origin);
-    assert.equal(new URL(page.url()).searchParams.get('lang'), 'zh');
+    assert.equal(new URL(page.url()).searchParams.get('lang'), 'zh-CN');
     await page.goto(base + '/visualize/?lang=zh-CN');
     await page.locator('.card').first().waitFor();
     await page.screenshot({ path: path.join(output, 'hub-zh-CN.png') });

@@ -166,3 +166,12 @@ The shared display monitor also pins the Rust observation and incident-admission
 implementation. Content acquisition, reconciliation and projection still have
 Python implementations; these are an explicit remaining migration, not hidden
 behind a Rust wrapper.
+
+The Pages-owned pipeline observer also runs in Rust. It checks new deployment
+failures independently of the currently served site, observes synchronization,
+translation and refresh heartbeats, and records upstream publication failures
+separately. See [the operational contract](docs/VERSION_STATUS.md).
+
+English is the default interface at clean page URLs such as `/research`.
+Chinese uses `?lang=zh-CN`; choosing English removes that parameter, and legacy
+`?lang=en` links normalize without losing their other query or fragment state.
