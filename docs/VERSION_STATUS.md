@@ -126,6 +126,11 @@ run for deployment, upstream consumption, reconciliation, translation and
 presentation refresh. Cancelled/skipped runs cannot mask a preceding failure,
 and an in-progress retry does not clear it. Hourly workers have a three-hour
 heartbeat; the six-hour presentation refresh has an eight-hour heartbeat.
+It also checks failed/timed-out prepare and deploy jobs against the last
+successful `github-pages` deployment: a later successful no-op reconciliation
+cannot clear a failed presentation build. It bounds deployment history at ten
+records and each failure inventory at 100 runs; insufficient coverage fails
+closed rather than claiming recovery.
 Reads use three attempts, a 20-second timeout, 4 MiB response bounds and at most
 three pages of workflow history. Unknown or stale evidence is unhealthy.
 

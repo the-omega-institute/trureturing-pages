@@ -174,6 +174,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .flatten()
         .chain(std::iter::once(&report["publication_observation"]))
+        .chain(std::iter::once(&report["deployment"]))
         .filter(|value| value["healthy"] != true)
     {
         eprintln!("::error::Pages update failure: {failure}");

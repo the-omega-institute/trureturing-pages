@@ -88,6 +88,100 @@ pub fn workflow(
     Err("no decisive completed run in bounded history".into())
 }
 
+pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Result<Value, String> {
+    let deployments = reader.get(&format!(
+        "repos/{PAGES}/deployments?environment=github-pages&per_page=10"
+    ))?;
+    let rows = deployments
+        .as_array()
+        .ok_or("missing deployment inventory")?;
+    if rows.len() > 10 {
+        return Err("deployment history exceeds bound".into());
+    }
+    let mut success = None;
+    for row in rows {
+        if row["environment"] != "github-pages" || row["ref"] != "dev" {
+            return Err("foreign deployment identity".into());
+        }
+        let id = row["id"].as_u64().ok_or("deployment id missing")?;
+        let statuses = reader.get(&format!(
+            "repos/{PAGES}/deployments/{id}/statuses?per_page=100"
+        ))?;
+        for state in statuses.as_array().ok_or("deployment states missing")? {
+            if state["state"] == "success" {
+                let time = date(&state["created_at"])?;
+                if time > now + Duration::minutes(5) {
+                    return Err("future deployment time".into());
+                }
+                success = Some((id, time));
+                break;
+            }
+        }
+        if success.is_some() {
+            break;
+        }
+    }
+    let (deployment, time) = success.ok_or("no successful deployment in bounded history")?;
+    let mut failures = Vec::new();
+    let mut inspected = 0;
+    for conclusion in ["failure", "timed_out"] {
+        let inventory=reader.get(&format!("repos/{PAGES}/actions/workflows/pages.yml/runs?branch=dev&status={conclusion}&exclude_pull_requests=true&per_page=100"))?;
+        let runs = inventory["workflow_runs"]
+            .as_array()
+            .ok_or("failure inventory missing")?;
+        if runs.len() > 100 {
+            return Err("failure inventory exceeds bound".into());
+        }
+        for run in runs {
+            if run["head_branch"] != "dev"
+                || run["path"] != ".github/workflows/pages.yml"
+                || run["head_repository"]["full_name"] != PAGES
+                || run["conclusion"] != conclusion
+            {
+                return Err("build failure source mismatch".into());
+            }
+            if date(&run["updated_at"])? <= time {
+                continue;
+            }
+            if inspected >= 12 {
+                return Err("failed job inspection exceeds coverage bound".into());
+            }
+            inspected += 1;
+            let id = run["id"].as_u64().ok_or("failed build run id missing")?;
+            let jobs = reader.get(&format!(
+                "repos/{PAGES}/actions/runs/{id}/jobs?per_page=100"
+            ))?;
+            let failed:Vec<_>=jobs["jobs"].as_array().ok_or("failed build jobs missing")?.iter()
+                .filter(|job|matches!(job["name"].as_str(),Some("prepare"|"deploy"))
+                    && matches!(job["conclusion"].as_str(),Some("failure"|"timed_out")))
+                .map(|job|json!({"name":job["name"],"conclusion":job["conclusion"],
+                    "failed_steps":job["steps"].as_array().into_iter().flatten()
+                        .filter(|s|s["conclusion"]=="failure").take(12)
+                        .map(|s|json!({"name":s["name"],"number":s["number"]})).collect::<Vec<_>>()})).collect();
+            if !failed.is_empty() {
+                failures.push(json!({"run_id":id,"source_commit":run["head_sha"],"updated_at":run["updated_at"],
+                    "url":format!("https://github.com/{PAGES}/actions/runs/{id}"),"failed_jobs":failed}));
+            }
+            if failures.len() >= 3 {
+                break;
+            }
+        }
+        // Never infer recovery if a full inventory cannot reach the last deployment.
+        if failures.is_empty()
+            && runs.len() == 100
+            && runs
+                .iter()
+                .all(|r| date(&r["updated_at"]).is_ok_and(|t| t > time))
+        {
+            return Err("build failures exceed observation coverage".into());
+        }
+    }
+    Ok(
+        json!({"healthy":failures.is_empty(),"last_successful_deployment":deployment,
+        "deployed_at":time.to_rfc3339(),"unresolved_build_failures":failures}),
+    )
+}
+
 pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> Value {
     let mut downstream = Vec::new();
     for (file, age) in [
@@ -126,6 +220,8 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
         Ok(json!({"healthy":healthy,"observed_at":status["observed_at"],"head":status["head"]}))
     })()
     .unwrap_or_else(|error| json!({"healthy":false,"error":error}));
+    let deployment = deployment_progress(reader, now)
+        .unwrap_or_else(|error| json!({"healthy":false,"error":error}));
     let mut upstream = workflow(reader, UPSTREAM, "truth-release-publish.yml", now, None)
         .unwrap_or_else(|error| json!({"healthy":false,"error":error}));
     // Use the existing contract's seven-day inactivity signal. Source
@@ -156,12 +252,13 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
         upstream["healthy"] = true.into();
     }
     upstream["publication_recent"] = freshness.unwrap_or(false).into();
-    let downstream_ok =
-        observation["healthy"] == true && downstream.iter().all(|v| v["healthy"] == true);
+    let downstream_ok = observation["healthy"] == true
+        && deployment["healthy"] == true
+        && downstream.iter().all(|v| v["healthy"] == true);
     let upstream_ok = upstream["healthy"] == true && upstream["publication_recent"] == true;
     json!({"schema_version":"pages-pipeline-health.v1","observed_at":now.to_rfc3339(),
         "downstream_ok":downstream_ok,"upstream_ok":upstream_ok,"healthy":downstream_ok&&upstream_ok,
-        "downstream":downstream,"publication_observation":observation,"upstream":upstream})
+        "downstream":downstream,"publication_observation":observation,"deployment":deployment,"upstream":upstream})
 }
 
 #[cfg(test)]
@@ -174,6 +271,15 @@ mod tests {
     impl Reader for Fake {
         fn get(&mut self, path: &str) -> Result<Value, String> {
             self.reads += 1;
+            if path.contains("/deployments?") {
+                return Ok(json!([{"id":1,"environment":"github-pages","ref":"dev"}]));
+            }
+            if path.contains("/deployments/1/statuses?") {
+                return Ok(json!([{"state":"success","created_at":"2026-12-02T14:45:00Z"}]));
+            }
+            if path.contains("status=failure&") || path.contains("status=timed_out&") {
+                return Ok(json!({"workflow_runs":[]}));
+            }
             if path.contains("/jobs?") {
                 return Ok(
                     json!({"jobs":[{"name":"prepare","conclusion":"failure","steps":[{"name":"PDF title validation","conclusion":"failure","number":4}]}]}),
@@ -327,5 +433,44 @@ mod tests {
         assert_eq!(inspect(&mut reader, &status, now())["upstream_ok"], false);
         status["releases"][0]["source_commit"] = "a".repeat(40).into();
         assert_eq!(inspect(&mut reader, &status, now())["upstream_ok"], true);
+    }
+    #[test]
+    fn successful_no_op_cannot_clear_a_failed_build_but_a_real_deployment_can() {
+        struct Progress {
+            built_at: &'static str,
+        }
+        impl Reader for Progress {
+            fn get(&mut self, path: &str) -> Result<Value, String> {
+                if path.contains("/deployments/1/statuses?") {
+                    return Ok(json!([{"state":"success","created_at":self.built_at}]));
+                }
+                if path.contains("status=failure&") {
+                    let mut row = run(2, "failure");
+                    row["path"] = ".github/workflows/pages.yml".into();
+                    row["head_repository"] = json!({"full_name":PAGES});
+                    return Ok(json!({"workflow_runs":[row]}));
+                }
+                Fake {
+                    runs: vec![run(3, "success")],
+                    reads: 0,
+                }
+                .get(path)
+            }
+        }
+        let mut reader = Progress {
+            built_at: "2026-12-02T14:00:00Z",
+        };
+        let report = inspect(&mut reader, &status(), now());
+        assert_eq!(report["downstream"][0]["healthy"], true);
+        assert_eq!(report["downstream_ok"], false);
+        assert_eq!(
+            report["deployment"]["unresolved_build_failures"][0]["run_id"],
+            2
+        );
+        reader.built_at = "2026-12-02T14:45:00Z";
+        assert_eq!(
+            inspect(&mut reader, &status(), now())["downstream_ok"],
+            true
+        );
     }
 }
