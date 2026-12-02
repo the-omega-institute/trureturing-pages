@@ -17,8 +17,32 @@ permissions:
   checks: read
   actions: read
 jobs:
-  monitor:
+  ready:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      monitor_ready: ${{ steps.native.outputs.monitor_ready }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Wait for a normal running observation without admitting model work
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-pipeline-health -- --monitor-ready
+
+  monitor:
+    needs: ready
+    if: needs.ready.outputs.monitor_ready == 'true'
     uses: the-omega-institute/.github/.github/workflows/display-monitor.yml@9734dd3ea6677bf8838d0d53a79ae327c487a255
     with:
       monitor_revision: 9734dd3ea6677bf8838d0d53a79ae327c487a255

@@ -140,6 +140,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .build()?,
         token: std::env::var("GH_TOKEN")?,
     };
+    if std::env::args().any(|arg| arg == "--monitor-ready") {
+        let ready = health::monitor_ready(&mut api, chrono::Utc::now())?;
+        if let Ok(path) = std::env::var("GITHUB_OUTPUT") {
+            writeln!(
+                std::fs::OpenOptions::new().append(true).open(path)?,
+                "monitor_ready={ready}"
+            )?;
+        }
+        println!("Latest native observation ready for display inspection: {ready}");
+        return Ok(());
+    }
     let status = api
         .content("data/version-status.v1.json")
         .map(|(_, v)| v)

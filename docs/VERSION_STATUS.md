@@ -131,6 +131,14 @@ successful `github-pages` deployment: a later successful no-op reconciliation
 cannot clear a failed presentation build. It bounds deployment history at ten
 records and each failure inventory at 100 runs; insufficient coverage fails
 closed rather than claiming recovery.
+The reader resolves each workflow filename to a checked active workflow ID,
+then reads the latest unfiltered run list and validates branch, completion and
+source identity locally in Rust. GitHub's branch/status-filtered listings were
+observed to lag the unfiltered run list. The display monitor also uses the
+unfiltered numeric route and verifies the observer's path. A native readiness
+check defers display inspection while a normal observation is running; work
+stuck beyond fifteen minutes remains an anomaly. This avoids false repair
+sessions during a queued or running observation.
 Reads use three attempts, a 20-second timeout, 4 MiB response bounds and at most
 three pages of workflow history. Unknown or stale evidence is unhealthy.
 
