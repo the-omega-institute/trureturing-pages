@@ -131,6 +131,10 @@ successful `github-pages` deployment: a later successful no-op reconciliation
 cannot clear a failed presentation build. It bounds deployment history at ten
 records and each failure inventory at 100 runs; insufficient coverage fails
 closed rather than claiming recovery.
+The reader resolves each workflow filename to a checked active workflow ID and
+lists runs through that numeric ID. The filename-alias listing was observed to
+return old run histories while the numeric route already contained newer runs;
+the display monitor likewise pins this observer's numeric ID and checks its path.
 Reads use three attempts, a 20-second timeout, 4 MiB response bounds and at most
 three pages of workflow history. Unknown or stale evidence is unhealthy.
 

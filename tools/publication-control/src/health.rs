@@ -11,6 +11,17 @@ pub trait Reader {
     fn get(&mut self, path: &str) -> Result<Value, String>;
 }
 
+fn workflow_id(reader: &mut impl Reader, repo: &str, file: &str) -> Result<u64, String> {
+    let metadata = reader.get(&format!("repos/{repo}/actions/workflows/{file}"))?;
+    if metadata["path"] != format!(".github/workflows/{file}") || metadata["state"] != "active" {
+        return Err("workflow identity is unavailable".into());
+    }
+    metadata["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("workflow id missing".into())
+}
+
 fn date(value: &Value) -> Result<DateTime<Utc>, String> {
     DateTime::parse_from_rfc3339(value.as_str().ok_or("missing observation time")?)
         .map(|v| v.with_timezone(&Utc))
@@ -29,11 +40,12 @@ pub fn workflow(
     now: DateTime<Utc>,
     max_age: Option<i64>,
 ) -> Result<Value, String> {
+    let workflow_id = workflow_id(reader, repo, file)?;
     // Bounded history lets cancelled/superseded and skipped runs coexist with a
     // real failure. A running retry cannot erase the last completed failure.
     for page in 1..=3 {
         let listing = reader.get(&format!(
-            "repos/{repo}/actions/workflows/{file}/runs?branch=dev&status=completed&exclude_pull_requests=true&per_page=100&page={page}"
+            "repos/{repo}/actions/workflows/{workflow_id}/runs?branch=dev&status=completed&exclude_pull_requests=true&per_page=100&page={page}"
         ))?;
         let runs = listing["workflow_runs"]
             .as_array()
@@ -124,8 +136,9 @@ pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Resu
     let (deployment, time) = success.ok_or("no successful deployment in bounded history")?;
     let mut failures = Vec::new();
     let mut inspected = 0;
+    let pages_workflow = workflow_id(reader, PAGES, "pages.yml")?;
     for conclusion in ["failure", "timed_out"] {
-        let inventory=reader.get(&format!("repos/{PAGES}/actions/workflows/pages.yml/runs?branch=dev&status={conclusion}&exclude_pull_requests=true&per_page=100"))?;
+        let inventory=reader.get(&format!("repos/{PAGES}/actions/workflows/{pages_workflow}/runs?branch=dev&status={conclusion}&exclude_pull_requests=true&per_page=100"))?;
         let runs = inventory["workflow_runs"]
             .as_array()
             .ok_or("failure inventory missing")?;
@@ -264,6 +277,14 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const FILES: [&str; 6] = [
+        "pages.yml",
+        "sync-upstream.yml",
+        "reconcile-truth-releases.yml",
+        "research-translations.yml",
+        "refresh-presentation.yml",
+        "truth-release-publish.yml",
+    ];
     struct Fake {
         runs: Vec<Value>,
         reads: usize,
@@ -290,13 +311,23 @@ mod tests {
             } else {
                 PAGES
             };
-            let file = path
+            let coordinate = path
                 .split("/workflows/")
                 .nth(1)
                 .unwrap()
                 .split('/')
                 .next()
                 .unwrap();
+            if !path.contains("/runs?") {
+                let id = FILES.iter().position(|name| *name == coordinate).unwrap() + 1;
+                return Ok(
+                    json!({"id":id,"path":format!(".github/workflows/{coordinate}"),"state":"active"}),
+                );
+            }
+            let id = coordinate
+                .parse::<usize>()
+                .map_err(|_| "run listing must use numeric workflow identity")?;
+            let file = FILES[id - 1];
             let rows = self
                 .runs
                 .iter()
@@ -363,7 +394,7 @@ mod tests {
             reads: 0,
         };
         assert!(workflow(&mut reader, PAGES, "pages.yml", now(), None).is_err());
-        assert_eq!(reader.reads, 3);
+        assert_eq!(reader.reads, 4);
     }
     #[test]
     fn unserved_status_and_unknown_lag_do_not_claim_current() {
@@ -472,5 +503,22 @@ mod tests {
             inspect(&mut reader, &status(), now())["downstream_ok"],
             true
         );
+    }
+
+    #[test]
+    fn retired_or_reassigned_workflows_cannot_borrow_old_green_runs() {
+        struct Metadata(Value);
+        impl Reader for Metadata {
+            fn get(&mut self, _: &str) -> Result<Value, String> {
+                Ok(self.0.clone())
+            }
+        }
+        for metadata in [
+            json!({"id":1,"state":"disabled_manually","path":".github/workflows/pages.yml"}),
+            json!({"id":1,"state":"active","path":".github/workflows/old-pages.yml"}),
+            json!({"state":"active","path":".github/workflows/pages.yml"}),
+        ] {
+            assert!(workflow(&mut Metadata(metadata), PAGES, "pages.yml", now(), None).is_err());
+        }
     }
 }
