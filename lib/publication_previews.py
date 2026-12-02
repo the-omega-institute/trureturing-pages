@@ -20,6 +20,10 @@ ARXIV = re.compile(r'(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?')
 
 
 def normalized(text):
+    # arXiv mail titles retain TeX, while PDF extraction returns the printed
+    # glyph. Keep the operator in the comparison so another product or changed
+    # dimensions cannot match merely because punctuation was removed.
+    text = re.sub(r'\\otimes\b', '⊗', text).replace('⊗', ' tensorproduct ')
     return ''.join(c for c in unicodedata.normalize('NFKD', text).casefold() if c.isalnum())
 
 

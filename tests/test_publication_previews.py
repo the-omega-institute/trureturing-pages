@@ -83,6 +83,28 @@ class PublicationPreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'announced arXiv revision'):
             previews.render_first_page(pdf(revision='v1'), 'A New Result', '2611.03956v2')
 
+    def test_tex_tensor_title_matches_the_printed_pdf_without_losing_the_operator(self):
+        title = r'Finite-time negativity freezing dynamics in $4 \otimes 4$ quantum systems'
+        printed = 'Finite-time negativity freezing dynamics in 4 ⊗4 quantum systems'
+        self.assertEqual(previews.normalized(title), previews.normalized(printed))
+        for changed in ('4 ⊗3', '3 ⊗4', '4 ×4', '4 4', '4 plus 4'):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(previews.normalized(title),
+                                    previews.normalized(printed.replace('4 ⊗4', changed)))
+        # Exercise the PDF admission path with its real extracted first-page
+        # text, while keeping the existing revision and rendering gates.
+        document = unittest.mock.MagicMock()
+        page = document.__enter__.return_value.__getitem__.return_value
+        document.__enter__.return_value.needs_pass = False
+        page.get_text.return_value = printed + '\narXiv:2611.03956v2'
+        page.rect.width, page.rect.height = 600, 800
+        page.get_pixmap.return_value.tobytes.return_value = b'jpeg'
+        with patch.object(pymupdf, 'open', return_value=document):
+            self.assertEqual(previews.render_first_page(b'pdf', title, '2611.03956v2'), b'jpeg')
+            page.get_text.return_value = printed + '\narXiv:2611.03956v1'
+            with self.assertRaisesRegex(ValueError, 'announced arXiv revision'):
+                previews.render_first_page(b'pdf', title, '2611.03956v2')
+
     def test_editorial_images_do_not_require_an_arxiv_download(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
