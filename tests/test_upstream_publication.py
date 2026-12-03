@@ -159,10 +159,11 @@ class SourcePublicationTests(unittest.TestCase):
 
     def test_list_merges_publications_without_recursive_api_reads(self):
         calls = []
-        def get(client, path):
-            calls.append((client.repository, path))
-            return [release()] if client.repository == 'owner/pages' else []
-        with patch.dict('os.environ', {'PAGES_PUBLICATION_REPOSITORY': 'owner/pages'}), patch.object(GitHub, 'get_json', get):
+        def inventory(repository, token):
+            calls.append(repository)
+            return [release()] if repository == 'owner/pages' else []
+        with patch.dict('os.environ', {'PAGES_PUBLICATION_REPOSITORY': 'owner/pages'}), \
+             patch('lib.reconcile_releases.release_inventory', inventory):
             items = GitHub().releases()
         self.assertEqual(len(calls), 2)
         self.assertEqual(items[0]['target_commitish'], B)
