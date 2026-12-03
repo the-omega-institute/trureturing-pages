@@ -594,12 +594,16 @@ jobs:
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
+        id: upload
         with:
           path: _site
 
       - name: Deploy the unified multiscale Atlas and concept state
         id: deployment
-        uses: actions/deploy-pages@v4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-deploy
 
       - name: Observe the stopped stage without changing the served site
         if: failure()

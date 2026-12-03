@@ -63,6 +63,24 @@ An unpublished `on-deploy` local JSON is never used as last-good fallback;
 only reading it from the served URL turns it into observed publication evidence.
 Neither mode changes any receipt, history entry, archive or ingest decision.
 
+The final publisher receives the artifact ID returned by the existing
+`upload-pages-artifact` step. The Rust `pages-deploy` command reads that artifact's
+public REST metadata and verifies its name, nonempty size, expiry, repository,
+workflow run, branch and source SHA before requesting an Actions OIDC token.
+It then uses the existing GitHub Pages deployment API and requires the service's
+explicit `succeed` status. It keeps a ten-minute publication bound and cancels
+pending work on timeout or an unknown status. GET requests have bounded retries;
+deployment creation is never retried after an ambiguous write response.
+`--verify-only` performs just the public artifact identity check.
+
+This replaces name discovery through the artifact service's intermediate list:
+production runs 47164323261 and 47176015790 reported no `github-pages` artifact
+while REST exposed the completed upload; a rerun also encountered two same-name
+artifacts. Passing the uploaded ID makes those lists irrelevant to selection.
+The change affects the final step of the canonical `pages.yml` deployment job,
+including manual and automatic calls on `dev`. The existing exclusive group,
+admission, freshness, ingestion, permissions and environment remain in force.
+
 Release inventory acquisition runs in the Rust `pages-release-inventory` provider.
 It reads ten releases per page, preserving all release and asset metadata, with
 the existing 16 MiB response limit and a 128 MiB / 1,000-page inventory limit.
