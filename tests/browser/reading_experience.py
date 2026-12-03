@@ -265,8 +265,10 @@ def main():
         events.append('Explore batches every published module/import; Library and growth are secondary, with no archive snapshot downloads')
         # History streams all published snapshots. Wait for its verified scene
         # below instead of requiring every request to finish during navigation.
+        # The current corpus has 250 observations; include digest verification
+        # and scene construction in the full-history readiness deadline.
         page.goto(base+'evolution.html?lang=en',wait_until='domcontentloaded')
-        page.wait_for_function('typeof window.architectureHistoryDiagnostics === "function"',timeout=60000)
+        page.wait_for_function('typeof window.architectureHistoryDiagnostics === "function"',timeout=180000)
         before=page.evaluate('window.architectureHistoryDiagnostics()')
         assert before['sceneNodes']>0 and before['sceneEdges']>0
         assert page.locator('#evolution-map canvas').count()==1
@@ -408,7 +410,7 @@ def main():
             page.goto(base+name+'.html?lang=en',
                       wait_until='domcontentloaded' if name=='evolution' else 'networkidle')
             if name=='evolution':
-                page.wait_for_function('typeof window.architectureHistoryDiagnostics === "function"',timeout=60000)
+                page.wait_for_function('typeof window.architectureHistoryDiagnostics === "function"',timeout=180000)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'),name
             page.screenshot(path=str(args.output/(name+'-restored-mobile.png')),full_page=True)
             if name=='conjectures':
