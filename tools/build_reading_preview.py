@@ -76,7 +76,7 @@ def build(output):
     # A PR preview needs the current release, adjacent comparisons and baseline.
     # Keep the real history index, but bound downloaded Library observations as
     # the public archive grows. Production publication still retains all history.
-    preview_entries = [index['entries'][0]] + index['entries'][-16:]
+    preview_entries = [index['entries'][0]] + index['entries'][-8:]
     preview_entries = list({entry['digest']: entry for entry in preview_entries}.values())
     for entry in preview_entries:
         snapshot=archive_json(entry,acquire(entry['path'],entry['digest']))

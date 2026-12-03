@@ -63,6 +63,16 @@ An unpublished `on-deploy` local JSON is never used as last-good fallback;
 only reading it from the served URL turns it into observed publication evidence.
 Neither mode changes any receipt, history entry, archive or ingest decision.
 
+Release inventory acquisition runs in the Rust `pages-release-inventory` provider.
+It reads ten releases per page, preserving all release and asset metadata, with
+the existing 16 MiB response limit and a 128 MiB / 1,000-page inventory limit.
+The upstream's module-cache releases made a 100-release page exceed 16 MiB;
+smaller pages preserve the byte limit while allowing complete observations.
+Transient requests have three attempts and a 30-second timeout. Invalid JSON,
+duplicate object keys, repeated release IDs and exhausted bounds fail the
+observation. Python entry points only invoke the native reader; the existing
+release selection, provenance and ingestion gates consume its complete result.
+
 `pending` is exactly the existing planner's entire missing list, **including**
 blocked releases; `blocked` is its pre-tip subset, not an additional disjoint
 count. `quarantined` counts release/problem occurrences across published history

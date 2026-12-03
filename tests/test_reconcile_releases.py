@@ -102,13 +102,13 @@ class ReconciliationPlanTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 reconcile.plan_releases(RELEASES + [value], None, EMPTY_RECEIPTS, linear_ancestry, "c" * 40)
 
-    def test_public_api_paginates_and_pins_dev_without_a_token(self):
+    def test_release_provider_delegates_to_rust_and_pins_dev_without_a_token(self):
         client = reconcile.GitHub("the-omega-institute/trureturing", token="")
-        with patch.object(client, "get_json", side_effect=[[RELEASES[0]] * 100, [RELEASES[3]], {"sha": "c" * 40}]) as get:
+        with patch.object(reconcile, "release_inventory", return_value=[RELEASES[0]] * 100 + [RELEASES[3]]) as inventory, \
+             patch.object(client, "get_json", return_value={"sha": "c" * 40}):
             self.assertEqual(len(client.releases()), 101)
             self.assertEqual(client.dev_head(), "c" * 40)
-        self.assertIn("page=1", get.call_args_list[0].args[0])
-        self.assertIn("page=2", get.call_args_list[1].args[0])
+        inventory.assert_called_once_with("the-omega-institute/trureturing", "")
 
     def test_anonymous_api_read_has_no_authorization_header(self):
         client = reconcile.GitHub(token="")

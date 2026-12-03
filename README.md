@@ -171,6 +171,10 @@ The Pages-owned pipeline observer also runs in Rust. It checks new deployment
 failures independently of the currently served site, observes synchronization,
 translation and refresh heartbeats, and records upstream publication failures
 separately. See [the operational contract](docs/VERSION_STATUS.md).
+Release metadata acquisition also runs in Rust, using ten-item pages so large
+upstream module-cache releases fit within the existing response byte limit.
+The Python command adapters require Cargo and the package's supported Rust
+toolchain to invoke this provider.
 
 English is the default interface at clean page URLs such as `/research`.
 Chinese uses `?lang=zh-CN`; choosing English removes that parameter, and legacy

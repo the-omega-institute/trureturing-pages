@@ -23,6 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from lib import living_library, vertical_smoke
+from lib.native_release_inventory import release_inventory
 
 
 REPOSITORY = "the-omega-institute/trureturing"
@@ -103,15 +104,7 @@ class GitHub:
         return read_json(raw)
 
     def releases(self):
-        result, page = [], 1
-        while True:
-            items = self.get_json(f"releases?per_page=100&page={page}")
-            if not isinstance(items, list):
-                raise ValueError("GitHub release listing must be an array")
-            result.extend(items)
-            if len(items) < 100:
-                break
-            page += 1
+        result = release_inventory(self.repository, self.token)
         if self.publication_repository and self.publication_repository != self.repository:
             from lib.upstream_publication import normalize_publication
             downstream = GitHub(self.publication_repository, self.token).releases()
