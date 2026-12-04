@@ -11,6 +11,29 @@ pub trait Reader {
     fn get(&mut self, path: &str) -> Result<Value, String>;
 }
 
+pub fn completed_run(reader: &mut impl Reader, file: &str, id: u64) -> Result<bool, String> {
+    if id == 0 || !matches!(file, "pages.yml" | "pipeline-health.yml") {
+        return Err("foreign observation parent".into());
+    }
+    let run = reader.get(&format!("repos/{PAGES}/actions/runs/{id}"))?;
+    if run["id"] != id
+        || run["head_branch"] != "dev"
+        || run["path"] != format!(".github/workflows/{file}")
+        || run["head_repository"]["full_name"] != PAGES
+        || !matches!(
+            run["event"].as_str(),
+            Some("workflow_dispatch" | "repository_dispatch" | "schedule" | "workflow_run")
+        )
+    {
+        return Err("observation parent identity mismatch".into());
+    }
+    match run["status"].as_str() {
+        Some("completed") => Ok(true),
+        Some("queued" | "in_progress" | "pending" | "waiting" | "requested") => Ok(false),
+        _ => Err("unknown observation parent status".into()),
+    }
+}
+
 fn workflow_id(reader: &mut impl Reader, repo: &str, file: &str) -> Result<u64, String> {
     let metadata = reader.get(&format!("repos/{repo}/actions/workflows/{file}"))?;
     if metadata["path"] != format!(".github/workflows/{file}") || metadata["state"] != "active" {
@@ -332,9 +355,6 @@ pub fn publication_transition(
         {
             return Err("foreign active publication run".into());
         }
-        if !recent(&run["run_started_at"], now, 4800)? {
-            return Ok(stopped());
-        }
         let run_id = run["id"]
             .as_u64()
             .filter(|n| *n > 0)
@@ -349,6 +369,14 @@ pub fn publication_transition(
         let rows = jobs["jobs"].as_array().ok_or("active jobs missing")?;
         if rows.len() > 100 || jobs["total_count"].as_u64() != Some(rows.len() as u64) {
             return Err("incomplete active job inventory".into());
+        }
+        let admissions: Vec<_> = rows.iter().filter(|j| j["name"] == "admission").collect();
+        if admissions.len() != 1 {
+            return Err("active admission identity missing".into());
+        }
+        let active_start = &admissions[0]["started_at"];
+        if !recent(active_start, now, 4800)? {
+            return Ok(stopped());
         }
         if rows.iter().any(|j| {
             matches!(
@@ -404,7 +432,7 @@ pub fn publication_transition(
             return Ok(
                 json!({"recovering":true,"reason":"verified-publication-in-progress","run_id":run_id,
                 "run_attempt":attempt,"stage":stage,"started_at":job["started_at"],
-                "expires_at":deadline.min(progress_deadline).min(date(&run["run_started_at"])?+Duration::minutes(80)).to_rfc3339(),
+                "expires_at":deadline.min(progress_deadline).min(date(active_start)?+Duration::minutes(80)).to_rfc3339(),
                 "url":format!("https://github.com/{PAGES}/actions/runs/{run_id}")}),
             );
         }
@@ -563,6 +591,24 @@ mod tests {
     fn now() -> DateTime<Utc> {
         "2026-12-02T15:00:00Z".parse().unwrap()
     }
+    #[test]
+    fn parent_handoff_waits_for_terminal_state_and_preserves_failed_results() {
+        struct Parent(Value);
+        impl Reader for Parent {
+            fn get(&mut self, path: &str) -> Result<Value, String> {
+                assert!(path.ends_with("/actions/runs/100"));
+                Ok(self.0.clone())
+            }
+        }
+        let mut run = json!({"id":100,"head_branch":"dev","path":".github/workflows/pages.yml",
+            "head_repository":{"full_name":PAGES},"event":"workflow_dispatch","status":"in_progress"});
+        assert!(!completed_run(&mut Parent(run.clone()), "pages.yml", 100).unwrap());
+        run["status"] = json!("completed");
+        run["conclusion"] = json!("failure");
+        assert!(completed_run(&mut Parent(run.clone()), "pages.yml", 100).unwrap());
+        run["head_repository"]["full_name"] = json!("foreign/repo");
+        assert!(completed_run(&mut Parent(run), "pages.yml", 100).is_err());
+    }
     fn run(id: u64, conclusion: &str) -> Value {
         json!({"id":id,"head_sha":"a".repeat(40),"head_branch":"dev","event":"workflow_dispatch","status":"completed","conclusion":conclusion,"updated_at":"2026-12-02T14:30:00Z"})
     }
@@ -600,7 +646,7 @@ mod tests {
                 "path":".github/workflows/pages.yml","event":"workflow_dispatch","head_repository":{"full_name":PAGES},
                 "run_started_at":"2026-12-02T14:30:00Z"}]),
             jobs: json!({"total_count":3,"jobs":[
-                {"name":"admission","status":"completed","conclusion":"success"},
+                {"name":"admission","status":"completed","conclusion":"success","started_at":"2026-12-02T14:30:00Z"},
                 {"name":"prepare","status":"completed","conclusion":"success"},
                 {"name":"deploy","status":"in_progress","conclusion":null,"started_at":"2026-12-02T14:40:00Z",
                 "steps":[{"name":"Topology","status":"in_progress","conclusion":null}]}]}),
@@ -656,7 +702,9 @@ mod tests {
                 "overdue-stage" => {
                     reader.jobs["jobs"][2]["started_at"] = json!("2026-12-02T14:00:00Z")
                 }
-                "overdue-run" => reader.active[0]["run_started_at"] = json!("2026-12-02T13:00:00Z"),
+                "overdue-run" => {
+                    reader.jobs["jobs"][0]["started_at"] = json!("2026-12-02T13:00:00Z")
+                }
                 "missing-prerequisite" => reader.jobs["jobs"][1]["conclusion"] = json!("skipped"),
                 "incomplete-jobs" => reader.jobs["total_count"] = json!(101),
                 _ => unreachable!(),
@@ -743,6 +791,12 @@ mod tests {
         let mut reader = active();
         reader.baseline.runs = vec![run(2, "failure")];
         assert_eq!(inspect(&mut reader, &gap(), now())["recovering"], false);
+    }
+    #[test]
+    fn queue_wait_does_not_spend_the_active_execution_window() {
+        let mut reader = active();
+        reader.active[0]["run_started_at"] = json!("2026-12-02T12:00:00Z");
+        assert_eq!(inspect(&mut reader, &gap(), now())["recovering"], true);
     }
     #[test]
     fn missing_bundle_and_incomplete_release_coverage_remain_actionable() {

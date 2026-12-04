@@ -65,7 +65,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{decision}");
         }
-        Some("wake") => {
+        Some("wake" | "complete") => {
             if env::var("GITHUB_REPOSITORY")? != PAGES
                 || env::var("GITHUB_REF")? != "refs/heads/dev"
             {
@@ -79,28 +79,44 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .build()?,
                 token: env::var("GH_TOKEN")?,
             };
-            let should_wake = match env::var("GITHUB_EVENT_NAME")?.as_str() {
-                "schedule" | "workflow_dispatch" => true,
-                "workflow_run" => {
-                    let event: Value =
-                        serde_json::from_slice(&fs::read(env::var("GITHUB_EVENT_PATH")?)?)?;
-                    let id = event["workflow_run"]["id"]
-                        .as_u64()
-                        .ok_or("trigger run missing")?;
-                    publication_queue::deployed(&mut api, id)?
+            let dispatches = if args[1] == "complete" {
+                publication_queue::completion(
+                    &mut api,
+                    env::var("GITHUB_RUN_ID")?.parse()?,
+                    env::var("GITHUB_RUN_ATTEMPT")?.parse()?,
+                )?
+            } else {
+                if !matches!(
+                    env::var("GITHUB_EVENT_NAME")?.as_str(),
+                    "schedule" | "workflow_dispatch"
+                ) {
+                    return Err("unsupported reconciliation event".into());
                 }
-                _ => return Err("unsupported reconciliation event".into()),
+                vec![json!({"workflow":"pages.yml","inputs":{"reconcile":"true"}})]
             };
-            if should_wake {
+            for dispatch in &dispatches {
                 // Never replay a dispatch after uncertain transport. The next
                 // hourly wake-up recovers without an unbounded retry chain.
-                api.client.post(format!("https://api.github.com/repos/{PAGES}/actions/workflows/pages.yml/dispatches"))
-                    .bearer_auth(&api.token).header("Content-Type","application/json")
-                    .body(json!({"ref":"dev","inputs":{"reconcile":"true"}}).to_string())
-                    .send()?.error_for_status()?;
+                let file = dispatch["workflow"]
+                    .as_str()
+                    .ok_or("dispatch workflow missing")?;
+                if !matches!(
+                    file,
+                    "pages.yml" | "pipeline-health.yml" | "display-monitor.yml"
+                ) {
+                    return Err("foreign completion dispatch".into());
+                }
+                api.client
+                    .post(format!(
+                        "https://api.github.com/repos/{PAGES}/actions/workflows/{file}/dispatches"
+                    ))
+                    .bearer_auth(&api.token)
+                    .header("Content-Type", "application/json")
+                    .body(json!({"ref":"dev","inputs":dispatch["inputs"]}).to_string())
+                    .send()?
+                    .error_for_status()?;
             }
-            let report = json!({"requested":should_wake,"limit":1,"receipt":false,
-                "reason":if should_wake {"bounded reconciliation wake-up"} else {"no successful deploy; continuation stopped"}});
+            let report = json!({"dispatches":dispatches,"limit":1,"receipt":false});
             println!("{report}");
             if let Ok(path) = env::var("GITHUB_STEP_SUMMARY") {
                 writeln!(
@@ -112,7 +128,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
             }
         }
-        _ => return Err("expected select or wake".into()),
+        _ => return Err("expected select, wake or complete".into()),
     }
     Ok(())
 }

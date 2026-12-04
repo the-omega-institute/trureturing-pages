@@ -4,13 +4,14 @@ on:
     - cron: '27 * * * *'
   workflow_dispatch:
     inputs:
+      health_run_id:
+        description: 'Exact health parent to await before public inspection (empty for an independent check)'
+        type: string
+        required: false
       verify_model:
         description: 'Also exercise the read-only NyxID model route when probes are healthy'
         type: boolean
         default: false
-  workflow_run:
-    workflows: ['Observe Pages pipeline health']
-    types: [completed]
 permissions:
   contents: write
   pull-requests: write
@@ -18,7 +19,7 @@ permissions:
   actions: read
 jobs:
   ready:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -38,6 +39,7 @@ jobs:
         id: native
         env:
           GH_TOKEN: ${{ github.token }}
+          HEALTH_PARENT_RUN_ID: ${{ inputs.health_run_id }}
         run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-pipeline-health -- --monitor-ready
       - name: Recheck current publication progress before public display inspection
         if: steps.native.outputs.monitor_ready == 'true'
