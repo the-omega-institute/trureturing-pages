@@ -33,7 +33,52 @@ pub enum Progress {
     Succeeded,
     Failed,
 }
+/// Use the locator returned for this creation, never an older build's SHA.
+pub fn created_id(value: &Value) -> Result<String, String> {
+    let id = match &value["id"] {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(
+            n.as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("invalid numeric Pages deployment ID")?
+                .to_string(),
+        ),
+        _ => return Err("invalid Pages deployment ID type".into()),
+    };
+    let location = match &value["status_url"] {
+        Value::Null => None,
+        Value::String(s) => {
+            let tail = s
+                .strip_prefix(&format!(
+                    "https://api.github.com/repos/{REPOSITORY}/pages/deployments/"
+                ))
+                .ok_or("foreign Pages status URL")?;
+            Some(tail.strip_suffix("/status").unwrap_or(tail).to_owned())
+        }
+        _ => return Err("invalid Pages status URL type".into()),
+    };
+    if let (Some(id), Some(location)) = (&id, &location)
+        && id != location
+    {
+        return Err("Pages creation ID and status URL disagree".into());
+    }
+    let id = id
+        .or(location)
+        .ok_or("Pages creation has no deployment locator")?;
+    if id.is_empty()
+        || id.len() > 128
+        || id == "0"
+        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err("invalid Pages deployment locator".into());
+    }
+    Ok(id)
+}
 pub fn progress(value: &Value) -> Result<Progress, String> {
+    if !value.is_object() {
+        return Err("invalid Pages status response".into());
+    }
     match value["status"].as_str() {
         Some("succeed") => Ok(Progress::Succeeded),
         Some(
@@ -43,19 +88,14 @@ pub fn progress(value: &Value) -> Result<Progress, String> {
             | "deployment_cancelled"
             | "deployment_lost",
         ) => Ok(Progress::Failed),
-        Some(
-            "queued"
-            | "deployment_queued"
-            | "deployment_pending"
-            | "deployment_in_progress"
-            | "syncing_files"
-            | "waiting"
-            | "pending"
-            | "unknown_status"
-            | "not_found"
-            | "deployment_attempt_error",
-        ) => Ok(Progress::Pending),
-        _ => Err("unknown Pages deployment status".into()),
+        // GitHub can add intermediate states, and its just-created resource
+        // can briefly have no status. Neither is publication evidence. Keep
+        // observing within the existing deadline rather than cancelling it.
+        Some(status) if status.len() <= 128 && !status.chars().any(char::is_control) => {
+            Ok(Progress::Pending)
+        }
+        None if value["status"].is_null() => Ok(Progress::Pending),
+        _ => Err("malformed Pages deployment status".into()),
     }
 }
 
@@ -110,7 +150,38 @@ mod tests {
             progress(&json!({"status":"deployment_content_failed"})).unwrap(),
             Progress::Failed
         ));
-        assert!(progress(&json!({"status":"success"})).is_err());
-        assert!(progress(&json!({})).is_err());
+        for value in [
+            json!({"status":"success"}),
+            json!({"status":"new_service_transition"}),
+            json!({"status":""}),
+            json!({}),
+            json!({"status":null}),
+        ] {
+            assert!(matches!(progress(&value).unwrap(), Progress::Pending));
+        }
+        assert!(progress(&json!({"status":42})).is_err());
+        assert!(progress(&json!([])).is_err());
+    }
+    #[test]
+    fn creation_locator_supports_numeric_ids_and_requires_this_response_binding() {
+        let url = format!("https://api.github.com/repos/{REPOSITORY}/pages/deployments/42");
+        for value in [
+            json!({"id":42,"status_url":url}),
+            json!({"id":"42"}),
+            json!({"status_url":url}),
+            json!({"id":"42","status_url":format!("{url}/status")}),
+        ] {
+            assert_eq!(created_id(&value).unwrap(), "42");
+        }
+        for value in [
+            json!({}),
+            json!({"id":0}),
+            json!({"id":"x/y"}),
+            json!({"id":43,"status_url":url}),
+            json!({"status_url":"https://foreign.test/42"}),
+            json!({"status_url":format!("{url}?foreign=1")}),
+        ] {
+            assert!(created_id(&value).is_err());
+        }
     }
 }

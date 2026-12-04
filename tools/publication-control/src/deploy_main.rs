@@ -133,21 +133,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let token = id_token(&api.client)?;
     let body = json!({"artifact_id":artifact,"pages_build_version":sha,"oidc_token":token});
     let response = api.call(Method::POST, "pages/deployments", Some(&body))?;
-    let id = response["id"].as_str().unwrap_or(&sha);
-    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
-        return Err("invalid Pages deployment ID".into());
-    }
+    let id = deployment::created_id(&response)?;
     let path = format!("pages/deployments/{id}");
-    println!("Publishing uploaded artifact {artifact} from workflow {workflow_run} at {sha}");
+    println!(
+        "Publishing uploaded artifact {artifact} from workflow {workflow_run} at {sha}, deployment {id}"
+    );
     let started = Instant::now();
     loop {
         let status = api.call(Method::GET, &path, None).and_then(|value| {
-            let result = deployment::progress(&value)?;
             println!(
-                "Pages deployment status: {}",
-                value["status"].as_str().unwrap_or("missing")
+                "Pages deployment status: {:?}",
+                value["status"]
+                    .as_str()
+                    .filter(|s| s.len() <= 128)
+                    .unwrap_or("missing-or-malformed")
             );
-            Ok(result)
+            deployment::progress(&value)
         });
         match status {
             Ok(Progress::Succeeded) => {

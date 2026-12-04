@@ -4,7 +4,7 @@ use reqwest::{Method, StatusCode, blocking::Client};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const CAP: u64 = 4 * 1024 * 1024;
@@ -140,6 +140,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .build()?,
         token: std::env::var("GH_TOKEN")?,
     };
+    for (variable, file) in [
+        ("PAGES_PARENT_RUN_ID", "pages.yml"),
+        ("HEALTH_PARENT_RUN_ID", "pipeline-health.yml"),
+    ] {
+        if let Ok(value) = std::env::var(variable)
+            && !value.is_empty()
+        {
+            let id = value.parse()?;
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !health::completed_run(&mut api, file, id)? {
+                if Instant::now() >= deadline {
+                    return Err("observation parent did not finish within the handoff bound".into());
+                }
+                println!(
+                    "Waiting for verified parent {file} run {id} to finish before observation"
+                );
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        }
+    }
     if std::env::args().any(|arg| arg == "--monitor-ready") {
         let ready = health::monitor_ready(&mut api, chrono::Utc::now())?;
         if let Ok(path) = std::env::var("GITHUB_OUTPUT") {

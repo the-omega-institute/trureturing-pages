@@ -662,6 +662,26 @@ jobs:
           path: _site/data/version-status.v1.json
           if-no-files-found: warn
 
+  complete-publication:
+    needs: [admission, prepare, deploy, publish-observation, request-translations]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Notify observation and continue only a successful publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-publication-queue -- complete
+
   request-translations:
     needs: [prepare, deploy]
     if: needs.deploy.result == 'success' && github.ref == 'refs/heads/dev'

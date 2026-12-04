@@ -4,9 +4,11 @@ on:
   schedule:
     - cron: '22 * * * *'
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Deploy truth-release DAG to GitHub Pages']
-    types: [completed]
+    inputs:
+      publication_run_id:
+        description: 'Exact Pages parent to await before observing (empty for an independent check)'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -18,7 +20,7 @@ concurrency:
 
 jobs:
   observe:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -33,6 +35,7 @@ jobs:
         id: observe
         env:
           GH_TOKEN: ${{ github.token }}
+          PAGES_PARENT_RUN_ID: ${{ inputs.publication_run_id }}
         run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-pipeline-health -- --publish
       - name: Report upstream publication separately without starting a repair agent
         if: steps.observe.outputs.upstream_ok != 'true'
@@ -45,3 +48,23 @@ jobs:
       - name: Report a verified publication transition with its deadline
         if: steps.observe.outputs.recovering == 'true'
         run: echo '::notice::Published versions are being consumed by a verified bounded Pages job, or a just-completed deployment is propagating. The diagnostic retains the exact release gap and deadline. Failed or stalled progress still fails this workflow.'
+
+  request-display:
+    needs: observe
+    if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Dispatch public inspection after this exact observation finishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-publication-queue -- complete

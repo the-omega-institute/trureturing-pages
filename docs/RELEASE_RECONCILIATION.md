@@ -196,12 +196,30 @@ For the selected release, the existing worker does the following:
 5. Runs the original freshness check and deploys the site atomically.
 
 Only the planner exposes `--limit N`; the scheduled worker deliberately consumes
-one selection per run. After a successful `pages.yml` deployment, the reconciler
-checks the exact completed run and attempt's deploy job in Rust and requests one
-more bounded reconciliation. A skipped deploy (empty queue or deployment budget
-deferral), failed build, or cancelled run stops the continuation; the hourly timer
+one selection per run. A final `pages.yml` job checks its exact run, attempt and
+completed prerequisite jobs in Rust. It explicitly dispatches health observation
+after every completed attempt, and requests one more bounded reconciliation only
+after successful publication and observation. A skipped deploy (empty queue or
+deployment budget deferral) or failed build stops continuation; the hourly timer
 remains the recovery wake-up. No-op runs cannot create a dispatch loop. A dispatch
 acknowledgement remains distinct from a served receipt.
+
+Health observation explicitly dispatches public display inspection after its own
+observe job finishes, including failed results. Both children validate and await
+their exact parent run before reading conclusions. These handoffs use the existing
+`workflow_dispatch` interface; completion does not depend on a bot-initiated run
+producing another `workflow_run` event. Only the fixed Pages, health and display
+workflows on `dev` can be dispatched. Writes are never replayed after uncertain
+transport, and scheduled wake-ups recover a missed handoff. The health observer's
+notification job has its own `actions: write` permission; the observation job
+retains read-only Actions access.
+
+Pages publication polls the deployment locator returned by its own creation
+response, accepting the documented string/numeric ID forms and status URL.
+Unknown or briefly absent transition states remain pending within the existing
+ten-minute bound; only `succeed` confirms publication, and explicit service
+failures remain terminal. Every observed status is logged before classification
+so a new server state does not disappear behind a generic failure message.
 
 Automatic research and translation display updates use `refresh_current=true`.
 The Rust queue controller consumes the planner's oldest eligible selection first;
@@ -216,7 +234,8 @@ the exact release gap until a fresh observation confirms zero lag. A valid gap
 can nevertheless be an expected `recovering` transition: a canonical production
 job must be running its exact attempt, with successful prerequisite jobs and no
 failed jobs or steps. Admission/preparation have ten-minute bounds; deployment
-has fifty minutes and the whole run has eighty. The first outstanding eligible
+has fifty minutes and the active run has eighty from the admission job's actual
+start; time in the shared pending slot does not spend that window. The first outstanding eligible
 release starts a ninety-minute progress window, extended only by an actual
 successful deployment; newer releases cannot keep a stuck consumer deferred.
 An otherwise healthy deployment gets

@@ -463,7 +463,7 @@ class ReconciliationWorkflowTests(unittest.TestCase):
     def test_schedule_and_notification_only_request_existing_bounded_pipeline(self):
         scheduled = self.workflow("reconcile-truth-releases.yml")
         self.assertTrue(scheduled["on"]["schedule"])
-        self.assertEqual(scheduled["on"]["workflow_run"]["types"], ["completed"])
+        self.assertNotIn("workflow_run", scheduled["on"])
         for workflow in [scheduled, self.workflow("receive-truth-release.yml")]:
             for job in workflow["jobs"].values():
                 self.assertEqual(job["runs-on"], "ubuntu-latest")

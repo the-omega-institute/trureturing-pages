@@ -330,7 +330,7 @@ class RebuildWorkflowTests(unittest.TestCase):
 
     def test_rebuild_reuses_only_verified_generation_and_keeps_publication_gates(self):
         jobs = self.workflow["jobs"]
-        self.assertEqual(set(jobs), {"admission", "prepare", "deploy", "publish-observation", "request-translations"})
+        self.assertEqual(set(jobs), {"admission", "prepare", "deploy", "publish-observation", "request-translations", "complete-publication"})
         self.assertEqual(jobs["prepare"]["needs"], "admission")
         self.assertIn("needs.admission.outputs.allow_deploy == 'true'", jobs["prepare"]["if"])
         self.assertIn("steps.selection.outputs.rebuild", jobs["prepare"]["outputs"]["rebuild"])
