@@ -1,4 +1,5 @@
 //! Rolling deployment admission owned by Pages, not by research producers.
+pub mod deployment;
 pub mod health;
 pub mod release_inventory;
 use chrono::{DateTime, Duration, Utc};
