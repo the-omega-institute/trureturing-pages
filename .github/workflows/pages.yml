@@ -174,8 +174,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    # A cold generation took nearly 30 minutes before artifact upload.
-    timeout-minutes: 35
+    # Cold generation reached 34 minutes before upload; leave room for cache
+    # sealing, upload and the existing ten-minute publication bound.
+    timeout-minutes: 50
     env:
       TOPOLOGY_VERSION: 0.2.0-alpha.1
       TOPOLOGY_PRODUCER_COMMIT: dbd407d52806b4a87bb3c129f810a10d438a2b53
