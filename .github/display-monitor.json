@@ -43,10 +43,13 @@
       "url": "https://www.trureturing.org/data/version-status.v1.json",
       "equals": {
         "schema_version": "pages-version-status.v1",
-        "head.behind": 0
+        "observation.state": "fresh"
       },
       "required": [
-        "observed_at"
+        "observed_at",
+        "head.behind",
+        "head.current_truth_release_digest",
+        "head.upstream_latest_digest"
       ]
     },
     {

@@ -39,10 +39,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-pipeline-health -- --monitor-ready
+      - name: Recheck current publication progress before public display inspection
+        if: steps.native.outputs.monitor_ready == 'true'
+        id: progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-pipeline-health
+      - name: Reject expired or failed progress even when an older observation succeeded
+        if: steps.native.outputs.monitor_ready == 'true' && steps.progress.outputs.downstream_ok != 'true' && steps.progress.outputs.recovering != 'true'
+        run: |
+          echo '::error::Current publication progress is failed, stalled, stale or unknown. See the fresh native observation; an older successful health run cannot extend its deadline.'
+          exit 1
 
   monitor:
     needs: ready
-    if: needs.ready.outputs.monitor_ready == 'true'
+    if: ${{ !cancelled() && needs.ready.outputs.monitor_ready == 'true' }}
     uses: the-omega-institute/.github/.github/workflows/display-monitor.yml@9734dd3ea6677bf8838d0d53a79ae327c487a255
     with:
       monitor_revision: 9734dd3ea6677bf8838d0d53a79ae327c487a255

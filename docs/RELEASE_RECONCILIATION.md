@@ -211,6 +211,28 @@ also advance publication instead of starving it. Historical releases blocked
 before the archived tip remain blocked. An explicit `rebuild_current=true` still
 selects exactly the served release for deliberate operator rebuilds.
 
+The native pipeline observer keeps `healthy=false`, `downstream_ok=false` and
+the exact release gap until a fresh observation confirms zero lag. A valid gap
+can nevertheless be an expected `recovering` transition: a canonical production
+job must be running its exact attempt, with successful prerequisite jobs and no
+failed jobs or steps. Admission/preparation have ten-minute bounds; deployment
+has fifty minutes and the whole run has eighty. The first outstanding eligible
+release starts a ninety-minute progress window, extended only by an actual
+successful deployment; newer releases cannot keep a stuck consumer deferred.
+An otherwise healthy deployment gets
+five minutes for public CDN propagation. Queued-only jobs, unknown identities,
+stale observations, expired bounds and unresolved failures do not qualify.
+
+During that evidenced transition the health workflow reports a notice with the
+run, stage and deadline. The display monitor consumes that workflow outcome for
+progress policy while retaining its independent HTTP, JSON, freshness and real
+browser probes. Its local readiness job rechecks current publication progress
+without writes, so a previously green health run cannot extend an expired
+transition. The independent public probes still run when that recheck fails.
+A nonzero release gap with no bounded active progress still
+fails both observers. This avoids reporting every normal full build as a new
+incident without treating its unserved successor as already published.
+
 ## Repairing legacy duplicate Library coordinates
 
 `data/library-history.v1.json` is a Pages consumption projection that can be
