@@ -9,11 +9,11 @@ class ExistingContractsTests(unittest.TestCase):
         subprocess.run(['node', '--test', 'tests/js/reading.test.mjs'], cwd=ROOT,
                        check=True, capture_output=True, text=True)
 
-    def test_merged_presentation_uses_existing_rebuild_path(self):
+    def test_merged_presentation_uses_existing_publication_path_with_release_priority(self):
         workflow=(ROOT/'.github/workflows/refresh-presentation.yml').read_text()
         self.assertIn('branches: [dev]',workflow)
         self.assertIn('gh workflow run pages.yml',workflow)
-        self.assertIn('-f rebuild_current=true',workflow)
+        self.assertIn('-f refresh_current=true',workflow)
         self.assertNotIn('actions/deploy-pages',workflow)
         self.assertNotIn('truth_release_digest=mock',workflow)
         self.assertNotIn('pull_request:',workflow)

@@ -62,6 +62,16 @@ task identity. These bound usage and repetition, rather than setting a provider
 currency cap. Both workflows use standard public-repository hosted runners;
 model use is billed separately by its provider.
 
+A wake-up with work deferred by the daily allowance, six-hour cooldown, or an
+existing reservation succeeds with an explicit notice, pending counts and exact
+reasons. The summary includes the UTC allowance reset when it is full. Pending
+work alone is not an execution failure. Rejected or incomplete attempted work,
+unavailable providers, corrupt state and current text that has exhausted three
+attempts still fail; exhausted IDs remain actionable even when the daily budget
+is also full. Accepted siblings are published before reporting failed work.
+Automatic display refreshes prioritize the oldest eligible release, then rebuild
+current when the release queue is empty.
+
 `inspect --directory /path/to/inspection` reads the current published source,
 authoritative cache and durable ledger without reserving work or calling a
 model. It reports accepted/pending counts and saves the current pending pool.

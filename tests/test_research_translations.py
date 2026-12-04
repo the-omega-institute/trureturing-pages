@@ -540,7 +540,7 @@ class ResearchTranslationTests(unittest.TestCase):
         text=(root/'.github/workflows/research-translations.yml').read_text()
         self.assertNotIn('git push',text)
         self.assertIn('RESEARCH_TRANSLATION_API_KEY',text)
-        self.assertIn('rebuild_current=true',text)
+        self.assertIn('refresh_current=true',text)
 
 
 if __name__=='__main__':unittest.main()

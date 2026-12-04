@@ -75,6 +75,9 @@ fn batch_and_daily_caps_survive_independent_runs() {
     let (task, state) = planned(&s, &state, "105", now());
     assert_eq!(state.daily_requests["2026-11-30"], 128);
     assert!(task["selected"].as_array().unwrap().is_empty());
+    assert_eq!(task["summary"]["status"], "deferred");
+    assert_eq!(task["summary"]["action_required"], false);
+    assert_eq!(task["summary"]["resume_after"], "2026-12-01T00:00:00+00:00");
     assert!(
         task["summary"]["deferred"]
             .as_array()
@@ -95,6 +98,9 @@ fn unchanged_text_retains_six_hour_and_three_attempt_limits_across_source_pins()
             .unwrap()
             .is_empty()
     );
+    let waiting = planned(&s, &state, "101", now() + Duration::hours(1)).0;
+    assert_eq!(waiting["summary"]["status"], "deferred");
+    assert_eq!(waiting["summary"]["action_required"], false);
     for (i, h) in [(102, 7), (103, 14)] {
         state = planned(&s, &state, &i.to_string(), now() + Duration::hours(h)).1;
     }
@@ -104,6 +110,43 @@ fn unchanged_text_retains_six_hour_and_three_attempt_limits_across_source_pins()
             .unwrap()
             .is_empty()
     );
+    let exhausted = planned(&s, &state, "105", now() + Duration::days(30)).0;
+    assert_eq!(exhausted["summary"]["status"], "action_required");
+    assert_eq!(exhausted["summary"]["exhausted"], json!(["result-0"]));
+}
+
+#[test]
+fn daily_wait_cannot_mask_permanent_failure_but_accepted_text_clears_it() {
+    let s = source(2);
+    let mut state = State::empty();
+    for (run, hours) in [(100, 0), (101, 7), (102, 14)] {
+        state = planned(&s, &state, &run.to_string(), now() + Duration::hours(hours)).1;
+    }
+    state
+        .daily_requests
+        .insert("2026-12-01".into(), DAILY_REQUESTS);
+    let (task, _) = planned(&s, &state, "103", now() + Duration::days(1));
+    assert_eq!(task["summary"]["status"], "action_required");
+    assert_eq!(task["summary"]["exhausted"].as_array().unwrap().len(), 2);
+    let accepted = s["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["source_digest"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let (task, _) = plan(
+        s,
+        json!({}),
+        &accepted,
+        &state,
+        "104",
+        "1",
+        now() + Duration::days(1),
+    )
+    .unwrap();
+    assert_eq!(task["summary"]["status"], "complete");
+    assert_eq!(task["summary"]["action_required"], false);
+    assert_eq!(task["summary"]["pending"], 0);
 }
 
 #[test]

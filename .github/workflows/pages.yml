@@ -20,6 +20,11 @@ on:
         required: false
         default: false
         type: boolean
+      refresh_current:
+        description: "Refresh presentation, consuming the oldest eligible release before rebuilding current"
+        required: false
+        default: false
+        type: boolean
 
 env:
   PAGES_PUBLICATION_REPOSITORY: ${{ github.repository }}
@@ -120,12 +125,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_DIGEST: ${{ inputs.truth_release_digest || 'latest' }}
           RECONCILE: ${{ inputs.reconcile || false }}
-          REBUILD_CURRENT: ${{ inputs.rebuild_current || (github.event_name == 'repository_dispatch' && github.event.action == 'research-updates') || false }}
+          REBUILD_CURRENT: ${{ inputs.rebuild_current || false }}
+          REFRESH_CURRENT: ${{ inputs.refresh_current || (github.event_name == 'repository_dispatch' && github.event.action == 'research-updates') || false }}
         shell: bash
         run: |
           set -euo pipefail
           requested=(--limit 1 --ancestry-cache _metadata/ancestry.json)
           if [[ "$REBUILD_CURRENT" == 'true' ]]; then
+            requested+=(--rebuild-current)
+          elif [[ "${REFRESH_CURRENT:-false}" == 'true' ]]; then
+            python -m lib.reconcile_releases plan \
+              --previous-url "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" \
+              "${requested[@]}" > "$RUNNER_TEMP/reconciliation.json"
+            cat "$RUNNER_TEMP/reconciliation.json" >> "$GITHUB_STEP_SUMMARY"
+            decision="$(cargo run --quiet --locked --manifest-path tools/publication-control/Cargo.toml \
+              --bin pages-publication-queue -- select "$RUNNER_TEMP/reconciliation.json")"
+            if [[ "$(jq -r '.refresh_current' <<< "$decision")" == 'false' ]]; then
+              exit 0
+            fi
             requested+=(--rebuild-current)
           elif [[ "$RECONCILE" != 'true' ]]; then
             if [[ "$REQUESTED_DIGEST" == 'mock' ]]; then

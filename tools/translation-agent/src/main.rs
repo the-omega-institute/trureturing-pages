@@ -292,8 +292,20 @@ fn finish(task: &Value, result: &Value, operator: bool) -> Result<Value> {
         run.completed = true;
         save_state(&latest_state, &latest_sha)?;
     }
+    let keys: Vec<String> = current["entries"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    let exhausted = exhausted_tasks(&latest["source"], &keys, &latest_state)?;
+    let incomplete =
+        result["entries"].as_object().unwrap().len() != task["selected"].as_array().unwrap().len();
     Ok(
-        json!({"accepted_now":result["entries"].as_object().unwrap().len(),"pending":pending,"requests":result["requests"],"changed":changed,"failed":result["failed"]}),
+        json!({"accepted_now":result["entries"].as_object().unwrap().len(),"pending":pending,
+        "requests":result["requests"],"changed":changed,"failed":result["failed"],
+        "has_failures":incomplete || !result["failed"].as_array().unwrap().is_empty(),
+        "action_required":!exhausted.is_empty(),"exhausted":exhausted}),
     )
 }
 
@@ -430,6 +442,10 @@ fn main() -> Result<()> {
                         (!task["selected"].as_array().unwrap().is_empty()).to_string(),
                     ),
                     ("pending", task["summary"]["pending"].to_string()),
+                    (
+                        "action_required",
+                        task["summary"]["action_required"].to_string(),
+                    ),
                 ],
             )?;
             report(&task["summary"])?;
@@ -453,6 +469,8 @@ fn main() -> Result<()> {
                 &[
                     ("changed", stats["changed"].to_string()),
                     ("pending", stats["pending"].to_string()),
+                    ("has_failures", stats["has_failures"].to_string()),
+                    ("action_required", stats["action_required"].to_string()),
                 ],
             )?;
             report(&stats)?;

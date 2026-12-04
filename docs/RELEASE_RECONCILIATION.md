@@ -196,8 +196,20 @@ For the selected release, the existing worker does the following:
 5. Runs the original freshness check and deploys the site atomically.
 
 Only the planner exposes `--limit N`; the scheduled worker deliberately consumes
-one selection per run. To catch up faster, repeat bounded runs after completion.
-The scheduler does not fan out a list of heavyweight builds.
+one selection per run. After a successful `pages.yml` deployment, the reconciler
+checks the exact completed run and attempt's deploy job in Rust and requests one
+more bounded reconciliation. A skipped deploy (empty queue or deployment budget
+deferral), failed build, or cancelled run stops the continuation; the hourly timer
+remains the recovery wake-up. No-op runs cannot create a dispatch loop. A dispatch
+acknowledgement remains distinct from a served receipt.
+
+Automatic research and translation display updates use `refresh_current=true`.
+The Rust queue controller consumes the planner's oldest eligible selection first;
+only a valid empty selection falls back to the existing rebuild-current path.
+Presentation inputs are refreshed in both cases, so repeated display wake-ups
+also advance publication instead of starving it. Historical releases blocked
+before the archived tip remain blocked. An explicit `rebuild_current=true` still
+selects exactly the served release for deliberate operator rebuilds.
 
 ## Repairing legacy duplicate Library coordinates
 

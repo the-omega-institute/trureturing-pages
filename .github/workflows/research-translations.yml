@@ -80,7 +80,11 @@ jobs:
       - name: Keep deferred work visible without repeating model calls
         if: steps.plan.outputs.has_work == 'false' && steps.plan.outputs.pending != '0'
         run: |
-          printf '%s\n' 'Translation tasks remain in cooldown or have reached their allowance. Model calls were skipped; inspect the task summary.' >&2
+          printf '%s\n' '::notice::Translation is deferred by existing reservations, cooldown or daily allowance. Pending counts, reasons and allowance reset are in the task summary; no model calls were made.'
+      - name: Surface exhausted translation tasks that require intervention
+        if: steps.plan.outputs.has_work == 'false' && steps.plan.outputs.action_required == 'true'
+        run: |
+          printf '%s\n' '::error::Untranslated text has exhausted its three attempts. Inspect the exact task IDs and review feedback; a new day will not reset these tasks.' >&2
           exit 1
 
   translate:
@@ -146,9 +150,13 @@ jobs:
         if: steps.publication.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref dev -f rebuild_current=true
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref dev -f refresh_current=true
       - name: Keep remaining translation work visible
         if: steps.publication.outputs.pending != '0'
         run: |
-          printf '%s\n' 'Chinese translation remains pending. Backlog, cooldown and exhausted tasks stay visible; no unreviewed text is published.' >&2
+          printf '%s\n' '::notice::Chinese translation has a remaining backlog. Counts and review results are in the task summary; subsequent bounded runs continue from the durable ledger.'
+      - name: Fail for rejected or incomplete work and exhausted tasks
+        if: steps.publication.outputs.has_failures == 'true' || steps.publication.outputs.action_required == 'true'
+        run: |
+          printf '%s\n' '::error::Translation work failed review, did not complete, or exhausted its attempts. Accepted siblings were preserved; inspect the task summary and durable feedback.' >&2
           exit 1

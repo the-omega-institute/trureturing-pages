@@ -1,6 +1,7 @@
 //! Rolling deployment admission owned by Pages, not by research producers.
 pub mod deployment;
 pub mod health;
+pub mod publication_queue;
 pub mod release_inventory;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
