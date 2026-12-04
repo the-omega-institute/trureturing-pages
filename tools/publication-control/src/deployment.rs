@@ -2,6 +2,7 @@
 use serde_json::Value;
 
 pub const REPOSITORY: &str = "the-omega-institute/trureturing-pages";
+const REPOSITORY_ID: u64 = 1333823910;
 
 pub fn validate_artifact(value: &Value, artifact: u64, run: u64, sha: &str) -> Result<(), String> {
     if artifact == 0
@@ -20,8 +21,8 @@ pub fn validate_artifact(value: &Value, artifact: u64, run: u64, sha: &str) -> R
         || value["workflow_run"]["id"].as_u64() != Some(run)
         || value["workflow_run"]["head_sha"] != sha
         || value["workflow_run"]["head_branch"] != "dev"
-        || value["workflow_run"]["repository_id"].as_u64() != Some(1333823910)
-        || value["workflow_run"]["head_repository_id"].as_u64() != Some(1333823910)
+        || value["workflow_run"]["repository_id"].as_u64() != Some(REPOSITORY_ID)
+        || value["workflow_run"]["head_repository_id"].as_u64() != Some(REPOSITORY_ID)
     {
         return Err("uploaded Pages artifact does not match this dev workflow run".into());
     }
@@ -33,39 +34,7 @@ pub enum Progress {
     Succeeded,
     Failed,
 }
-/// Use the locator returned for this creation, never an older build's SHA.
-pub fn created_id(value: &Value) -> Result<String, String> {
-    let id = match &value["id"] {
-        Value::Null => None,
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(
-            n.as_u64()
-                .filter(|n| *n > 0)
-                .ok_or("invalid numeric Pages deployment ID")?
-                .to_string(),
-        ),
-        _ => return Err("invalid Pages deployment ID type".into()),
-    };
-    let location = match &value["status_url"] {
-        Value::Null => None,
-        Value::String(s) => {
-            let tail = s
-                .strip_prefix(&format!(
-                    "https://api.github.com/repos/{REPOSITORY}/pages/deployments/"
-                ))
-                .ok_or("foreign Pages status URL")?;
-            Some(tail.strip_suffix("/status").unwrap_or(tail).to_owned())
-        }
-        _ => return Err("invalid Pages status URL type".into()),
-    };
-    if let (Some(id), Some(location)) = (&id, &location)
-        && id != location
-    {
-        return Err("Pages creation ID and status URL disagree".into());
-    }
-    let id = id
-        .or(location)
-        .ok_or("Pages creation has no deployment locator")?;
+fn checked_id(id: String) -> Result<String, String> {
     if id.is_empty()
         || id.len() > 128
         || id == "0"
@@ -74,6 +43,50 @@ pub fn created_id(value: &Value) -> Result<String, String> {
         return Err("invalid Pages deployment locator".into());
     }
     Ok(id)
+}
+/// The response ID is authoritative, as in the official Pages client. Status
+/// URL formats need not agree with that ID and are never followed when it exists.
+/// Without an ID, accept only a locator bound to this exact repository.
+pub fn created_id(value: &Value) -> Result<String, String> {
+    match &value["id"] {
+        Value::String(s) if !s.is_empty() => return checked_id(s.clone()),
+        Value::Number(n) => {
+            return checked_id(
+                n.as_u64()
+                    .filter(|n| *n > 0)
+                    .ok_or("invalid numeric Pages deployment ID")?
+                    .to_string(),
+            );
+        }
+        Value::Null | Value::String(_) => {}
+        _ => return Err("invalid Pages deployment ID type".into()),
+    }
+    let location = value["status_url"]
+        .as_str()
+        .ok_or("Pages creation has no deployment locator")?;
+    let base = reqwest::Url::parse("https://api.github.com/").unwrap();
+    let url = base
+        .join(location)
+        .map_err(|_| "invalid Pages status URL")?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("api.github.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() != Some(443)
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("foreign Pages status URL".into());
+    }
+    let named = format!("/repos/{REPOSITORY}/pages/deployments/");
+    let numeric = format!("/repositories/{REPOSITORY_ID}/pages/deployments/");
+    let tail = url
+        .path()
+        .strip_prefix(&named)
+        .or_else(|| url.path().strip_prefix(&numeric))
+        .ok_or("foreign Pages status URL")?
+        .trim_end_matches('/');
+    checked_id(tail.strip_suffix("/status").unwrap_or(tail).to_owned())
 }
 pub fn progress(value: &Value) -> Result<Progress, String> {
     if !value.is_object() {
@@ -163,13 +176,15 @@ mod tests {
         assert!(progress(&json!([])).is_err());
     }
     #[test]
-    fn creation_locator_supports_numeric_ids_and_requires_this_response_binding() {
+    fn creation_locator_prefers_ids_and_accepts_scoped_url_fallback() {
         let url = format!("https://api.github.com/repos/{REPOSITORY}/pages/deployments/42");
         for value in [
             json!({"id":42,"status_url":url}),
             json!({"id":"42"}),
             json!({"status_url":url}),
             json!({"id":"42","status_url":format!("{url}/status")}),
+            json!({"status_url":format!("https://api.github.com/repositories/{REPOSITORY_ID}/pages/deployments/42/status")}),
+            json!({"status_url":format!("/repos/{REPOSITORY}/pages/deployments/42")}),
         ] {
             assert_eq!(created_id(&value).unwrap(), "42");
         }
@@ -177,11 +192,25 @@ mod tests {
             json!({}),
             json!({"id":0}),
             json!({"id":"x/y"}),
-            json!({"id":43,"status_url":url}),
             json!({"status_url":"https://foreign.test/42"}),
             json!({"status_url":format!("{url}?foreign=1")}),
+            json!({"status_url":"https://api.github.com/repositories/99/pages/deployments/42"}),
         ] {
             assert!(created_id(&value).is_err());
+        }
+    }
+    #[test]
+    fn unused_status_url_metadata_cannot_block_or_redirect_a_valid_id() {
+        for status_url in [
+            json!("https://api.github.com/repositories/1333823910/pages/deployments/42/status"),
+            json!("https://foreign.test/unused"),
+            json!(null),
+            json!({"unexpected":"metadata"}),
+        ] {
+            assert_eq!(
+                created_id(&json!({"id":"43","status_url":status_url})).unwrap(),
+                "43"
+            );
         }
     }
 }

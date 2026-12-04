@@ -214,8 +214,11 @@ transport, and scheduled wake-ups recover a missed handoff. The health observer'
 notification job has its own `actions: write` permission; the observation job
 retains read-only Actions access.
 
-Pages publication polls the deployment locator returned by its own creation
-response, accepting the documented string/numeric ID forms and status URL.
+Pages publication polls the deployment ID returned by its own creation response,
+accepting the documented string/numeric forms. A returned ID takes priority;
+optional status URL metadata is not consumed or followed in that case. Only when
+the ID is absent does the publisher parse a status URL, accepting named or numeric
+repository paths bound to this exact Pages repository.
 Unknown or briefly absent transition states remain pending within the existing
 ten-minute bound; only `succeed` confirms publication, and explicit service
 failures remain terminal. Every observed status is logged before classification
