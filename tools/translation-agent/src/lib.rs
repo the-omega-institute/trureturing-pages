@@ -161,6 +161,30 @@ impl State {
     }
 }
 
+/// Permanent failures need intervention even when the daily allowance also runs out.
+/// Inspect only current, unaccepted text; old source pins must not keep health red.
+pub fn exhausted_tasks(source: &Value, admitted: &[String], state: &State) -> Result<Vec<Value>> {
+    state.validate()?;
+    source["results"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Missing source rows"))?
+        .iter()
+        .filter(|row| !admitted.iter().any(|key| row["source_digest"] == *key))
+        .filter_map(|row| match content_key(row) {
+            Ok(key)
+                if state
+                    .tasks
+                    .get(&key)
+                    .is_some_and(|tries| tries.len() >= MAX_ATTEMPTS) =>
+            {
+                Some(Ok(row["id"].clone()))
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
+}
+
 pub fn plan(
     source: Value,
     previous: Value,
@@ -175,6 +199,7 @@ pub fn plan(
     let rows = source["results"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Missing source rows"))?;
+    let exhausted = exhausted_tasks(&source, admitted, state)?;
     let admitted: BTreeSet<_> = admitted.iter().collect();
     let pending: Vec<_> = rows
         .iter()
@@ -254,8 +279,26 @@ pub fn plan(
         );
     }
     next.validate()?;
+    let status = if !exhausted.is_empty() {
+        "action_required"
+    } else if !selected.is_empty() {
+        "ready"
+    } else if pending.is_empty() {
+        "complete"
+    } else {
+        "deferred"
+    };
+    let resume_after =
+        (next.daily_requests.get(&day).copied().unwrap_or_default() >= DAILY_REQUESTS).then(|| {
+            (now.date_naive() + Duration::days(1))
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+                .to_rfc3339()
+        });
     let task = json!({"schema_version":SCHEMA,"repository":REPOSITORY,"run_id":run,"attempt":attempt,
-        "selected":selected,"summary":{"total":rows.len(),"already_translated":admitted.len(),"pending":pending.len(),"selected":selected.len(),"deferred":deferred},
+        "selected":selected,"summary":{"status":status,"action_required":!exhausted.is_empty(),"exhausted":exhausted,"resume_after":resume_after,
+        "total":rows.len(),"already_translated":admitted.len(),"pending":pending.len(),"selected":selected.len(),"deferred":deferred},
         "source":source,"previous":previous,"feedback":next.feedback});
     Ok((task, next))
 }
