@@ -162,7 +162,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Ok(path) = std::env::var("GITHUB_OUTPUT") {
         let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
-        for field in ["downstream_ok", "upstream_ok"] {
+        for field in ["downstream_ok", "upstream_ok", "recovering"] {
             writeln!(file, "{field}={}", report[field])?;
         }
     }
@@ -180,6 +180,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Keep actionable evidence at the tail of the job log, where the bounded
     // repair observer collects failed-workflow diagnostics.
+    if report["recovering"] == true {
+        eprintln!(
+            "::notice::Publication is updating with a bounded verified job or awaiting CDN propagation. The release gap remains visible: {}",
+            report["publication_transition"]
+        );
+    }
     for failure in report["downstream"]
         .as_array()
         .into_iter()
@@ -188,6 +194,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .chain(std::iter::once(&report["deployment"]))
         .filter(|value| value["healthy"] != true)
     {
+        if report["recovering"] == true && failure == &report["publication_observation"] {
+            continue;
+        }
         eprintln!("::error::Pages update failure: {failure}");
     }
     Ok(())

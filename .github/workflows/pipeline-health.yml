@@ -38,7 +38,10 @@ jobs:
         if: steps.observe.outputs.upstream_ok != 'true'
         run: echo '::warning::Upstream truth publication failed, is unavailable, or has been inactive for seven days. See the native observation for the exact run. Zero published-data lag does not establish upstream publication health; this downstream observer cannot publish upstream.'
       - name: Require healthy downstream workflows and fresh publication observations
-        if: steps.observe.outputs.downstream_ok != 'true'
+        if: steps.observe.outputs.downstream_ok != 'true' && steps.observe.outputs.recovering != 'true'
         run: |
           echo '::error::The old public deployment may still work, but the Pages update pipeline is unhealthy. See the exact workflow and failed steps in the native observation.'
           exit 1
+      - name: Report a verified publication transition with its deadline
+        if: steps.observe.outputs.recovering == 'true'
+        run: echo '::notice::Published versions are being consumed by a verified bounded Pages job, or a just-completed deployment is propagating. The diagnostic retains the exact release gap and deadline. Failed or stalled progress still fails this workflow.'

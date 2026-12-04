@@ -238,6 +238,186 @@ pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Resu
     )
 }
 
+fn digest(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| {
+        s.strip_prefix("sha256:").is_some_and(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+    })
+}
+
+/// A release gap remains unhealthy data. It is an expected transition only
+/// while exact production jobs make bounded progress, or during CDN propagation.
+/// Real deployments or the first outstanding release start the progress clock;
+/// later releases cannot extend a succession of stuck retries.
+pub fn publication_transition(
+    reader: &mut impl Reader,
+    status: &Value,
+    deployment: &Value,
+    now: DateTime<Utc>,
+) -> Result<Value, String> {
+    let stopped = || json!({"recovering":false});
+    if status["schema_version"] != "pages-version-status.v1"
+        || status["publication"] != "observed"
+        || status["observation"]["state"] != "fresh"
+        || !recent(&status["observed_at"], now, 10800)?
+        || status["head"]["behind"].as_u64().is_none_or(|n| n == 0)
+        || !digest(&status["head"]["current_truth_release_digest"])
+        || !digest(&status["head"]["upstream_latest_digest"])
+        || status["head"]["current_truth_release_digest"]
+            == status["head"]["upstream_latest_digest"]
+        || deployment["healthy"] != true
+    {
+        return Ok(stopped());
+    }
+    let releases = status["releases"]
+        .as_array()
+        .ok_or("release progress inventory missing")?;
+    let current = releases
+        .iter()
+        .position(|r| r["digest"] == status["head"]["current_truth_release_digest"])
+        .ok_or("served release missing from progress inventory")?;
+    let successors = &releases[current + 1..];
+    if successors.len() as u64 != status["head"]["behind"].as_u64().unwrap()
+        || successors.last().map(|r| &r["digest"])
+            != Some(&status["head"]["upstream_latest_digest"])
+    {
+        return Err("incomplete successor progress inventory".into());
+    }
+    if successors.iter().any(|release| {
+        !digest(&release["digest"])
+            || release["stages"]["published"] != true
+            || release["stages"]["deployed"] != false
+            || release["bundle_asset"] != "present"
+            || release["halt"]["reason"] != "awaiting-ingestion"
+    }) {
+        return Ok(stopped());
+    }
+    let pending = successors
+        .iter()
+        .map(|release| date(&release["published_at"]))
+        .collect::<Result<Vec<_>, _>>()?;
+    let oldest = *pending
+        .iter()
+        .min()
+        .ok_or("no eligible pending release for observed gap")?;
+    let progress_start = date(&deployment["deployed_at"])?.max(oldest);
+    if !recent(&json!(progress_start.to_rfc3339()), now, 5400)? {
+        return Ok(stopped());
+    }
+    let id = workflow_id(reader, PAGES, "pages.yml")?;
+    let listing = reader.get(&format!(
+        "repos/{PAGES}/actions/workflows/{id}/runs?branch=dev&status=in_progress&per_page=10"
+    ))?;
+    let runs = listing["workflow_runs"]
+        .as_array()
+        .ok_or("active publication runs missing")?;
+    if runs.len() > 10 || listing["total_count"].as_u64().is_some_and(|n| n > 10) {
+        return Err("active publication inventory exceeds bound".into());
+    }
+    for run in runs {
+        if run["status"] != "in_progress" {
+            continue;
+        }
+        if run["head_branch"] != "dev"
+            || run["path"] != ".github/workflows/pages.yml"
+            || run["head_repository"]["full_name"] != PAGES
+            || !matches!(
+                run["event"].as_str(),
+                Some("workflow_dispatch" | "repository_dispatch")
+            )
+        {
+            return Err("foreign active publication run".into());
+        }
+        if !recent(&run["run_started_at"], now, 4800)? {
+            return Ok(stopped());
+        }
+        let run_id = run["id"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("active run identity missing")?;
+        let attempt = run["run_attempt"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("active attempt missing")?;
+        let jobs = reader.get(&format!(
+            "repos/{PAGES}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+        ))?;
+        let rows = jobs["jobs"].as_array().ok_or("active jobs missing")?;
+        if rows.len() > 100 || jobs["total_count"].as_u64() != Some(rows.len() as u64) {
+            return Err("incomplete active job inventory".into());
+        }
+        if rows.iter().any(|j| {
+            matches!(
+                j["conclusion"].as_str(),
+                Some("failure" | "timed_out" | "cancelled")
+            )
+        }) {
+            return Ok(stopped());
+        }
+        for (stage, minutes, dependencies) in [
+            ("admission", 10, &[][..]),
+            ("prepare", 10, &["admission"][..]),
+            ("deploy", 50, &["admission", "prepare"][..]),
+        ] {
+            let selected: Vec<_> = rows.iter().filter(|j| j["name"] == stage).collect();
+            if selected.len() != 1 {
+                return Err("canonical publication stage missing or duplicated".into());
+            }
+            let job = selected[0];
+            if job["status"] != "in_progress" {
+                continue;
+            }
+            if !recent(&job["started_at"], now, minutes * 60)? {
+                return Ok(stopped());
+            }
+            let failed = job["steps"]
+                .as_array()
+                .ok_or("active stage steps missing")?
+                .iter()
+                .any(|s| {
+                    matches!(
+                        s["conclusion"].as_str(),
+                        Some("failure" | "timed_out" | "cancelled")
+                    )
+                });
+            if failed {
+                return Ok(stopped());
+            }
+            if !dependencies.iter().all(|name| {
+                rows.iter()
+                    .filter(|j| {
+                        j["name"] == *name
+                            && j["status"] == "completed"
+                            && j["conclusion"] == "success"
+                    })
+                    .count()
+                    == 1
+            }) {
+                return Ok(stopped());
+            }
+            let deadline = date(&job["started_at"])? + Duration::minutes(minutes);
+            let progress_deadline = progress_start + Duration::minutes(90);
+            return Ok(
+                json!({"recovering":true,"reason":"verified-publication-in-progress","run_id":run_id,
+                "run_attempt":attempt,"stage":stage,"started_at":job["started_at"],
+                "expires_at":deadline.min(progress_deadline).min(date(&run["run_started_at"])?+Duration::minutes(80)).to_rfc3339(),
+                "url":format!("https://github.com/{PAGES}/actions/runs/{run_id}")}),
+            );
+        }
+    }
+    if recent(&deployment["deployed_at"], now, 300)? {
+        return Ok(
+            json!({"recovering":true,"reason":"awaiting-served-observation-after-deployment",
+            "expires_at":(date(&deployment["deployed_at"])?+Duration::minutes(5)).to_rfc3339()}),
+        );
+    }
+    Ok(stopped())
+}
+
 pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> Value {
     let mut downstream = Vec::new();
     for (file, age) in [
@@ -261,16 +441,7 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
         let healthy = status["observation"]["state"] == "fresh"
             && recent(&status["observed_at"], now, 10800)?
             && status["head"]["behind"] == 0
-            && status["head"]["current_truth_release_digest"]
-                .as_str()
-                .is_some_and(|s| {
-                    s.strip_prefix("sha256:").is_some_and(|hash| {
-                        hash.len() == 64
-                            && hash
-                                .bytes()
-                                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-                    })
-                })
+            && digest(&status["head"]["current_truth_release_digest"])
             && status["head"]["current_truth_release_digest"]
                 == status["head"]["upstream_latest_digest"];
         Ok(json!({"healthy":healthy,"observed_at":status["observed_at"],"head":status["head"]}))
@@ -311,9 +482,16 @@ pub fn inspect(reader: &mut impl Reader, status: &Value, now: DateTime<Utc>) -> 
     let downstream_ok = observation["healthy"] == true
         && deployment["healthy"] == true
         && downstream.iter().all(|v| v["healthy"] == true);
+    let transition = if !downstream_ok && downstream.iter().all(|v| v["healthy"] == true) {
+        publication_transition(reader, status, &deployment, now)
+            .unwrap_or_else(|error| json!({"recovering":false,"error":error}))
+    } else {
+        json!({"recovering":false})
+    };
     let upstream_ok = upstream["healthy"] == true && upstream["publication_recent"] == true;
     json!({"schema_version":"pages-pipeline-health.v1","observed_at":now.to_rfc3339(),
         "downstream_ok":downstream_ok,"upstream_ok":upstream_ok,"healthy":downstream_ok&&upstream_ok,
+        "recovering":transition["recovering"],"publication_transition":transition,
         "downstream":downstream,"publication_observation":observation,"deployment":deployment,"upstream":upstream})
 }
 
@@ -391,6 +569,192 @@ mod tests {
     fn status() -> Value {
         let digest = format!("sha256:{}", "a".repeat(64));
         json!({"schema_version":"pages-version-status.v1","publication":"observed","observation":{"state":"fresh"},"observed_at":"2026-12-02T14:50:00Z","head":{"behind":0,"current_truth_release_digest":digest,"upstream_latest_digest":digest},"upstream":{"latest_published_at":"2026-11-29T11:20:00Z"}})
+    }
+
+    struct Active {
+        baseline: Fake,
+        active: Value,
+        jobs: Value,
+    }
+    impl Reader for Active {
+        fn get(&mut self, path: &str) -> Result<Value, String> {
+            if path.contains("status=in_progress") {
+                return Ok(
+                    json!({"total_count":self.active.as_array().unwrap().len(),"workflow_runs":self.active}),
+                );
+            }
+            if path.contains("/attempts/2/jobs?") {
+                assert!(path.contains("/runs/99/"));
+                return Ok(self.jobs.clone());
+            }
+            self.baseline.get(path)
+        }
+    }
+    fn active() -> Active {
+        Active {
+            baseline: Fake {
+                runs: vec![run(1, "success")],
+                reads: 0,
+            },
+            active: json!([{"id":99,"run_attempt":2,"status":"in_progress","head_branch":"dev",
+                "path":".github/workflows/pages.yml","event":"workflow_dispatch","head_repository":{"full_name":PAGES},
+                "run_started_at":"2026-12-02T14:30:00Z"}]),
+            jobs: json!({"total_count":3,"jobs":[
+                {"name":"admission","status":"completed","conclusion":"success"},
+                {"name":"prepare","status":"completed","conclusion":"success"},
+                {"name":"deploy","status":"in_progress","conclusion":null,"started_at":"2026-12-02T14:40:00Z",
+                "steps":[{"name":"Topology","status":"in_progress","conclusion":null}]}]}),
+        }
+    }
+    fn gap() -> Value {
+        let mut s = status();
+        s["head"]["behind"] = json!(4);
+        s["head"]["upstream_latest_digest"] = json!(format!("sha256:{}", "f".repeat(64)));
+        let mut releases = vec![json!({"digest":s["head"]["current_truth_release_digest"]})];
+        for c in ['b', 'c', 'd', 'f'] {
+            releases.push(json!({"digest":format!("sha256:{}",c.to_string().repeat(64)),
+                "published_at":"2026-12-02T14:35:00Z","bundle_asset":"present",
+                "stages":{"published":true,"deployed":false},"halt":{"reason":"awaiting-ingestion"}}));
+        }
+        s["releases"] = json!(releases);
+        s
+    }
+    fn deployed() -> Value {
+        json!({"healthy":true,"deployed_at":"2026-12-02T14:45:00Z"})
+    }
+    #[test]
+    fn active_publication_reports_recovery_without_claiming_zero_lag_or_healthy_data() {
+        let report = inspect(&mut active(), &gap(), now());
+        assert_eq!(report["recovering"], true);
+        assert_eq!(report["healthy"], false);
+        assert_eq!(report["downstream_ok"], false);
+        assert_eq!(report["publication_observation"]["head"]["behind"], 4);
+        assert_eq!(report["publication_transition"]["run_attempt"], 2);
+        assert_eq!(
+            report["publication_transition"]["expires_at"],
+            "2026-12-02T15:30:00+00:00"
+        );
+    }
+    #[test]
+    fn queued_only_failed_or_expired_jobs_do_not_turn_a_gap_into_expected_work() {
+        for kind in [
+            "queued",
+            "failed-step",
+            "failed-job",
+            "overdue-stage",
+            "overdue-run",
+            "missing-prerequisite",
+            "incomplete-jobs",
+        ] {
+            let mut reader = active();
+            match kind {
+                "queued" => reader.active[0]["status"] = json!("queued"),
+                "failed-step" => {
+                    reader.jobs["jobs"][2]["steps"][0]["conclusion"] = json!("failure")
+                }
+                "failed-job" => reader.jobs["jobs"][2]["conclusion"] = json!("failure"),
+                "overdue-stage" => {
+                    reader.jobs["jobs"][2]["started_at"] = json!("2026-12-02T14:00:00Z")
+                }
+                "overdue-run" => reader.active[0]["run_started_at"] = json!("2026-12-02T13:00:00Z"),
+                "missing-prerequisite" => reader.jobs["jobs"][1]["conclusion"] = json!("skipped"),
+                "incomplete-jobs" => reader.jobs["total_count"] = json!(101),
+                _ => unreachable!(),
+            }
+            let report = inspect(&mut reader, &gap(), now());
+            assert_eq!(report["recovering"], false, "{kind}");
+            assert_eq!(report["downstream_ok"], false, "{kind}");
+        }
+    }
+    #[test]
+    fn old_deployments_stale_or_invalid_observations_and_foreign_jobs_never_defer_alerts() {
+        let mut old = deployed();
+        old["deployed_at"] = json!("2026-12-02T13:00:00Z");
+        let mut stale_gap = gap();
+        stale_gap["releases"][1]["published_at"] = json!("2026-12-02T13:01:00Z");
+        assert_eq!(
+            publication_transition(&mut active(), &stale_gap, &old, now()).unwrap()["recovering"],
+            false
+        );
+        // A fresh release after a quiet period gets its own bounded window.
+        assert_eq!(
+            publication_transition(&mut active(), &gap(), &old, now()).unwrap()["recovering"],
+            true
+        );
+        // Newer publications cannot keep extending an older stalled gap.
+        stale_gap["releases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"digest":format!("sha256:{}","9".repeat(64)),"published_at":"2026-12-02T14:59:00Z","bundle_asset":"present",
+            "stages":{"published":true,"deployed":false},"halt":{"reason":"awaiting-ingestion"}}));
+        stale_gap["head"]["upstream_latest_digest"] = json!(format!("sha256:{}", "9".repeat(64)));
+        stale_gap["head"]["behind"] = json!(5);
+        assert_eq!(
+            publication_transition(&mut active(), &stale_gap, &old, now()).unwrap()["recovering"],
+            false
+        );
+        for (key, value) in [
+            ("observed_at", json!("2026-12-02T10:00:00Z")),
+            ("publication", json!("on-deploy")),
+            (
+                "head",
+                json!({"behind":4,"current_truth_release_digest":"invalid"}),
+            ),
+        ] {
+            let mut s = gap();
+            s[key] = value;
+            assert_eq!(
+                publication_transition(&mut active(), &s, &deployed(), now()).unwrap()["recovering"],
+                false
+            );
+        }
+        let mut foreign = active();
+        foreign.active[0]["head_repository"]["full_name"] = json!("foreign/repo");
+        assert!(publication_transition(&mut foreign, &gap(), &deployed(), now()).is_err());
+    }
+    #[test]
+    fn cdn_propagation_has_five_minutes_and_cannot_hide_a_failed_active_job() {
+        let mut reader = active();
+        reader.active = json!([]);
+        let mut deployment = deployed();
+        deployment["deployed_at"] = json!("2026-12-02T14:58:00Z");
+        let report = publication_transition(&mut reader, &gap(), &deployment, now()).unwrap();
+        assert_eq!(report["recovering"], true);
+        assert_eq!(report["expires_at"], "2026-12-02T15:03:00+00:00");
+        assert_eq!(
+            publication_transition(
+                &mut reader,
+                &gap(),
+                &deployment,
+                now() + Duration::minutes(4)
+            )
+            .unwrap()["recovering"],
+            false
+        );
+        let mut failed = active();
+        failed.jobs["jobs"][2]["conclusion"] = json!("failure");
+        assert_eq!(
+            publication_transition(&mut failed, &gap(), &deployment, now()).unwrap()["recovering"],
+            false
+        );
+    }
+    #[test]
+    fn another_failed_workflow_blocks_expected_transition() {
+        let mut reader = active();
+        reader.baseline.runs = vec![run(2, "failure")];
+        assert_eq!(inspect(&mut reader, &gap(), now())["recovering"], false);
+    }
+    #[test]
+    fn missing_bundle_and_incomplete_release_coverage_remain_actionable() {
+        let mut incomplete = gap();
+        incomplete["releases"].as_array_mut().unwrap().pop();
+        assert!(publication_transition(&mut active(), &incomplete, &deployed(), now()).is_err());
+        let mut missing = gap();
+        missing["releases"][1]["bundle_asset"] = json!("missing");
+        assert_eq!(
+            publication_transition(&mut active(), &missing, &deployed(), now()).unwrap()["recovering"],
+            false
+        );
     }
     #[test]
     fn cancelled_retry_does_not_hide_failed_build_behind_live_old_site() {
