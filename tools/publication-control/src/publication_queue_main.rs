@@ -1,5 +1,5 @@
 use pages_publication_control::{
-    acquisition,
+    PAGES_INDEX_CACHE_SECONDS, acquisition,
     health::{PAGES, Reader},
     publication_queue,
 };
@@ -9,10 +9,20 @@ use std::{
     env, fs,
     io::{Read, Write},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-fn public_json(client: &Client, path: &str) -> Result<Value, Box<dyn std::error::Error>> {
+fn public_json(
+    client: &Client,
+    path: &str,
+    deadline: Instant,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(
+            "public duplicate evidence did not converge within the Pages cache lifetime".into(),
+        );
+    }
     // Public evidence never receives the Actions token. Redirects are disabled.
     let response = client
         .get(format!("https://www.trureturing.org/{path}"))
@@ -21,6 +31,7 @@ fn public_json(client: &Client, path: &str) -> Result<Value, Box<dyn std::error:
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
         )])
         .header("Cache-Control", "no-cache")
+        .timeout(remaining.min(Duration::from_secs(30)))
         .send()?
         .error_for_status()?;
     let mut bytes = Vec::new();
@@ -60,23 +71,25 @@ fn acquire(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             // All three indexes must describe the same serving publication.
             // A briefly mixed CDN view can be re-read; an unconfirmed duplicate
             // remains a real failure, never an unverified success.
-            let mut result = Err("public duplicate evidence unavailable".into());
-            for attempt in 0..3 {
-                result = (|| -> Result<(), Box<dyn std::error::Error>> {
-                    let history = public_json(&client, "data/library-history.v1.json")?;
-                    let receipts = public_json(&client, "data/ingestion-receipts.v1.json")?;
-                    let manifest = public_json(&client, "deployment-manifest.v1.json")?;
+            let deadline = Instant::now() + Duration::from_secs(PAGES_INDEX_CACHE_SECONDS.into());
+            loop {
+                let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+                    let history = public_json(&client, "data/library-history.v1.json", deadline)?;
+                    let receipts =
+                        public_json(&client, "data/ingestion-receipts.v1.json", deadline)?;
+                    let manifest = public_json(&client, "deployment-manifest.v1.json", deadline)?;
                     acquisition::verify_published(&history, &receipts, &manifest, digest, source)?;
                     Ok(())
                 })();
                 if result.is_ok() {
                     break;
                 }
-                if attempt < 2 {
-                    std::thread::sleep(Duration::from_secs(attempt + 1));
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    result?;
                 }
+                std::thread::sleep(remaining.min(Duration::from_secs(5)));
             }
-            result?;
             eprintln!(
                 "::notice::Release {digest} at {source} is already publicly deployed; completing this duplicate request."
             );

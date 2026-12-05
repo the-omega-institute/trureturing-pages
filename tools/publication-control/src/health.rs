@@ -288,6 +288,45 @@ fn digest(value: &Value) -> bool {
 /// while exact production jobs make bounded progress, or during CDN propagation.
 /// Real deployments or the first outstanding release start the progress clock;
 /// later releases cannot extend a succession of stuck retries.
+fn cached_index_transition(
+    status: &Value,
+    deployment: &Value,
+    now: DateTime<Utc>,
+) -> Result<Option<Value>, String> {
+    if status["schema_version"] != "pages-version-status.v1"
+        || status["publication"] != "observed"
+        || status["observation"]["state"] != "last-good"
+        || status["observation"]["reason"] != "status-refresh-failed"
+        || status["observation"]["halt_stage"] != "received"
+        || status["head"]["behind"] != 0
+        || !digest(&status["head"]["current_truth_release_digest"])
+        || status["head"]["current_truth_release_digest"]
+            != status["head"]["upstream_latest_digest"]
+        || deployment["healthy"] != true
+        || !recent(
+            &deployment["deployed_at"],
+            now,
+            crate::PAGES_INDEX_CACHE_SECONDS.into(),
+        )?
+        || !recent(&status["observed_at"], now, 10800)?
+    {
+        return Ok(None);
+    }
+    let deployed = date(&deployment["deployed_at"])?;
+    // Only a fallback predating this real publication can be its CDN transition.
+    // Later no-ops and observations cannot renew this publication's clock.
+    if date(&status["observed_at"])? > deployed
+        || date(&status["observation"]["checked_at"])? < deployed
+        || date(&status["observation"]["checked_at"])? > now + Duration::minutes(5)
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        json!({"recovering":true,"reason":"awaiting-consistent-served-indexes-after-deployment",
+        "expires_at":(deployed+Duration::seconds(crate::PAGES_INDEX_CACHE_SECONDS.into())).to_rfc3339()}),
+    ))
+}
+
 pub fn publication_transition(
     reader: &mut impl Reader,
     status: &Value,
@@ -295,6 +334,59 @@ pub fn publication_transition(
     now: DateTime<Utc>,
 ) -> Result<Value, String> {
     let stopped = || json!({"recovering":false});
+    if let Some(transition) = cached_index_transition(status, deployment, now)? {
+        let id = workflow_id(reader, PAGES, "pages.yml")?;
+        let listing = reader.get(&format!(
+            "repos/{PAGES}/actions/workflows/{id}/runs?branch=dev&status=in_progress&per_page=10"
+        ))?;
+        let runs = listing["workflow_runs"]
+            .as_array()
+            .ok_or("active publication runs missing")?;
+        if runs.len() > 10 || listing["total_count"].as_u64().is_some_and(|n| n > 10) {
+            return Err("active publication inventory exceeds bound".into());
+        }
+        for run in runs.iter().filter(|run| run["status"] == "in_progress") {
+            if run["head_branch"] != "dev"
+                || run["path"] != ".github/workflows/pages.yml"
+                || run["head_repository"]["full_name"] != PAGES
+                || !matches!(
+                    run["event"].as_str(),
+                    Some("workflow_dispatch" | "repository_dispatch")
+                )
+            {
+                return Err("foreign active publication run".into());
+            }
+            let run_id = run["id"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("active run identity missing")?;
+            let attempt = run["run_attempt"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("active attempt missing")?;
+            let jobs = reader.get(&format!(
+                "repos/{PAGES}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+            ))?;
+            let rows = jobs["jobs"].as_array().ok_or("active jobs missing")?;
+            if rows.len() > 100 || jobs["total_count"].as_u64() != Some(rows.len() as u64) {
+                return Err("incomplete active job inventory".into());
+            }
+            if rows.iter().any(|job| {
+                matches!(
+                    job["conclusion"].as_str(),
+                    Some("failure" | "timed_out" | "cancelled")
+                ) || job["steps"].as_array().into_iter().flatten().any(|step| {
+                    matches!(
+                        step["conclusion"].as_str(),
+                        Some("failure" | "timed_out" | "cancelled")
+                    )
+                })
+            }) {
+                return Ok(stopped());
+            }
+        }
+        return Ok(transition);
+    }
     if status["schema_version"] != "pages-version-status.v1"
         || status["publication"] != "observed"
         || status["observation"]["state"] != "fresh"
@@ -449,10 +541,14 @@ pub fn publication_transition(
             );
         }
     }
-    if recent(&deployment["deployed_at"], now, 300)? {
+    if recent(
+        &deployment["deployed_at"],
+        now,
+        crate::PAGES_INDEX_CACHE_SECONDS.into(),
+    )? {
         return Ok(
             json!({"recovering":true,"reason":"awaiting-served-observation-after-deployment",
-            "expires_at":(date(&deployment["deployed_at"])?+Duration::minutes(5)).to_rfc3339()}),
+            "expires_at":(date(&deployment["deployed_at"])?+Duration::seconds(crate::PAGES_INDEX_CACHE_SECONDS.into())).to_rfc3339()}),
         );
     }
     Ok(stopped())
@@ -776,20 +872,20 @@ mod tests {
         assert!(publication_transition(&mut foreign, &gap(), &deployed(), now()).is_err());
     }
     #[test]
-    fn cdn_propagation_has_five_minutes_and_cannot_hide_a_failed_active_job() {
+    fn cdn_propagation_uses_the_pages_cache_lifetime_and_cannot_hide_a_failed_active_job() {
         let mut reader = active();
         reader.active = json!([]);
         let mut deployment = deployed();
         deployment["deployed_at"] = json!("2026-12-02T14:58:00Z");
         let report = publication_transition(&mut reader, &gap(), &deployment, now()).unwrap();
         assert_eq!(report["recovering"], true);
-        assert_eq!(report["expires_at"], "2026-12-02T15:03:00+00:00");
+        assert_eq!(report["expires_at"], "2026-12-02T15:08:00+00:00");
         assert_eq!(
             publication_transition(
                 &mut reader,
                 &gap(),
                 &deployment,
-                now() + Duration::minutes(4)
+                now() + Duration::minutes(9)
             )
             .unwrap()["recovering"],
             false
@@ -798,6 +894,60 @@ mod tests {
         failed.jobs["jobs"][2]["conclusion"] = json!("failure");
         assert_eq!(
             publication_transition(&mut failed, &gap(), &deployment, now()).unwrap()["recovering"],
+            false
+        );
+    }
+    #[test]
+    fn mixed_cached_indexes_have_one_bounded_publication_window() {
+        let mut observation = status();
+        observation["observation"] = json!({"state":"last-good","reason":"status-refresh-failed",
+            "halt_stage":"received","checked_at":"2026-12-02T14:59:00Z"});
+        let mut deployment = deployed();
+        deployment["deployed_at"] = json!("2026-12-02T14:58:00Z");
+        let report =
+            publication_transition(&mut active(), &observation, &deployment, now()).unwrap();
+        assert_eq!(report["recovering"], true);
+        assert_eq!(report["expires_at"], "2026-12-02T15:08:00+00:00");
+        assert_eq!(observation["observation"]["state"], "last-good");
+        assert_eq!(
+            publication_transition(
+                &mut active(),
+                &observation,
+                &deployment,
+                now() + Duration::minutes(9)
+            )
+            .unwrap()["recovering"],
+            false
+        );
+        for (key, value) in [
+            ("reason", json!("generation-failed")),
+            ("halt_stage", json!("generated")),
+            ("checked_at", json!("2026-12-02T14:55:00Z")),
+            ("checked_at", json!("2026-12-03T14:55:00Z")),
+        ] {
+            let mut bad = observation.clone();
+            bad["observation"][key] = value;
+            assert_eq!(
+                publication_transition(&mut active(), &bad, &deployment, now()).unwrap()["recovering"],
+                false
+            );
+        }
+        let mut bad = observation.clone();
+        bad["observed_at"] = json!("2026-12-02T14:59:00Z");
+        assert_eq!(
+            publication_transition(&mut active(), &bad, &deployment, now()).unwrap()["recovering"],
+            false
+        );
+        deployment["healthy"] = json!(false);
+        assert_eq!(
+            publication_transition(&mut active(), &observation, &deployment, now()).unwrap()["recovering"],
+            false
+        );
+        deployment["healthy"] = json!(true);
+        let mut failed = active();
+        failed.jobs["jobs"][2]["steps"][0]["conclusion"] = json!("failure");
+        assert_eq!(
+            publication_transition(&mut failed, &observation, &deployment, now()).unwrap()["recovering"],
             false
         );
     }
