@@ -187,6 +187,8 @@ jobs:
   deploy:
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
+    outputs:
+      published: ${{ steps.deployment.outcome == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -262,12 +264,16 @@ jobs:
           else
             [[ "$REQUESTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
               || { printf '%s\n' 'truth_release_digest must be mock or sha256:<64 lowercase hex>' >&2; exit 1; }
-            python -m lib.reconcile_releases acquire \
+            acquisition="$(cargo run --quiet --locked --manifest-path tools/publication-control/Cargo.toml \
+              --bin pages-publication-queue -- acquire \
               --digest "$REQUESTED_DIGEST" --source-commit "$PLANNED_SOURCE_COMMIT" \
               --repository "$TRUTH_REPOSITORY" --bundle "$bundle" --output _site \
               --previous-url "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" \
               ${{ needs.prepare.outputs.rebuild == 'true' && '--rebuild-current' || '' }} \
-              --verified-json "$RUNNER_TEMP/verified-release.json"
+              --verified-json "$RUNNER_TEMP/verified-release.json")"
+            if [[ "$(jq -r '.already_present' <<< "$acquisition")" == 'true' ]]; then
+              exit 0
+            fi
             expected="$REQUESTED_DIGEST"
           fi
           python -m lib.vertical_smoke verify "$bundle" \
@@ -288,7 +294,7 @@ jobs:
             "$release_digest" "$source_commit" "$blueprint_ref"
 
       - name: Checkout Blueprint source at the exact truth-release commit
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         uses: actions/checkout@v4
         with:
           repository: the-omega-institute/trureturing
@@ -301,12 +307,12 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-dotnet@v4
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         with:
           global-json-file: global.json
 
       - name: Restore the versioned Pages and Topology package graph
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -314,15 +320,15 @@ jobs:
         run: dotnet restore Trureturing.Pages.slnx --configfile nuget.config
 
       - name: Build Pages and its package-backed Topology runner
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: dotnet build Trureturing.Pages.slnx -c Release --no-restore --warnaserror
 
       - name: Render the basic release DAG
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: python -m lib.vertical_smoke build-basic '${{ steps.acquire.outputs.bundle }}' _site
 
       - name: Enrich the DAG and render release-bound concept pages
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: |
           python lib/human_labels.py \
             _site/data/basic-truth-graph.v1.json \
@@ -353,7 +359,7 @@ jobs:
           PY
 
       - name: Produce and measure certified topology
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -374,7 +380,7 @@ jobs:
           printf 'TOPOLOGY_MEASUREMENT %s\n' "$(jq -c . "$metrics")"
 
       - name: Produce the deterministic multiscale Topology Atlas
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -398,7 +404,7 @@ jobs:
 
       - name: Project and conform one release-bound multiscale Pages Atlas
         id: projection
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -482,21 +488,21 @@ jobs:
             _site/data/pages-conformation.v1.json >/dev/null
 
       - name: Precompute public Atlas layout and cacheable startup artifacts
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: >-
           node tools/build_atlas_startup.mjs
           _site/data/pages-atlas-view.v1.json
           _site/data/pages-atlas-manifest.v1.json _site
 
       - name: Render Wiki relationships from the final verified Atlas
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: >-
           python -m lib.knowledge_pages
           _site/data/pages-atlas-view.v1.json _site
           --manifest _site/data/pages-atlas-manifest.v1.json
 
       - name: Preserve architecture observations and append the verified release
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: >-
           node tools/build_architecture_history.mjs
           _site/data/pages-atlas-view.v1.json
@@ -504,7 +510,7 @@ jobs:
           https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
 
       - name: Repair duplicate Library projection coordinates before backfill
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: |
           python -m lib.reconcile_releases repair-history \
             --output _site \
@@ -514,7 +520,7 @@ jobs:
 
       - name: Archive content and publish source-bound research dossiers
         id: ingestion
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: >-
           python -m lib.reconcile_releases ingest
           --bundle '${{ steps.acquire.outputs.bundle }}'
@@ -527,11 +533,11 @@ jobs:
           ${{ needs.prepare.outputs.rebuild == 'true' && '--rebuild-current' || '' }}
 
       - name: Verify the ingestion receipt is staged in the Pages artifact
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: test -s _site/data/ingestion-receipts.v1.json
 
       - name: Regenerate the verified research catalog from the deployed Library snapshot
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -541,7 +547,7 @@ jobs:
           python -m lib.research_news append-verified --snapshot "_site/$snapshot" --catalog _site/assets/research-news.json
 
       - name: Finalize the release-bound Pages deployment
-        if: steps.checkpoint.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (steps.checkpoint.outputs.cache-hit != 'true')
         run: |
           pages_commit="$(git rev-parse HEAD)"
           pages_tree="$(git rev-parse HEAD^{tree})"
@@ -553,6 +559,7 @@ jobs:
             --metrics "$RUNNER_TEMP/topology-measurement.json"
 
       - name: Stage version status with the complete Pages publication
+        if: steps.acquire.outputs.already_present != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -562,11 +569,11 @@ jobs:
           test -s _site/data/version-status.v1.json
 
       - name: Seal the verified generated site for incremental refresh and retry
-        if: needs.prepare.outputs.release_digest != 'mock'
+        if: steps.acquire.outputs.already_present != 'true' && (needs.prepare.outputs.release_digest != 'mock')
         run: python -m lib.pages_incremental seal
 
       - name: Save completed generation before attempting publication
-        if: needs.prepare.outputs.release_digest != 'mock' && steps.generated-cache.outputs.cache-hit != 'true'
+        if: steps.acquire.outputs.already_present != 'true' && (needs.prepare.outputs.release_digest != 'mock' && steps.generated-cache.outputs.cache-hit != 'true')
         uses: actions/cache/save@v4
         with:
           path: |
@@ -575,6 +582,7 @@ jobs:
           key: pages-generated-v1-${{ needs.prepare.outputs.release_digest }}-${{ needs.prepare.outputs.build_key }}-${{ github.sha }}
 
       - name: Refuse stale release or topology deployment
+        if: steps.acquire.outputs.already_present != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -610,13 +618,16 @@ jobs:
           printf 'DEPLOY_FRESHNESS %s\n' "$(jq -c . "$decision")"
 
       - uses: actions/configure-pages@v5
+        if: steps.acquire.outputs.already_present != 'true'
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.acquire.outputs.already_present != 'true'
         id: upload
         with:
           path: _site
 
       - name: Deploy the unified multiscale Atlas and concept state
+        if: steps.acquire.outputs.already_present != 'true'
         id: deployment
         env:
           GH_TOKEN: ${{ github.token }}
@@ -684,7 +695,7 @@ jobs:
 
   request-translations:
     needs: [prepare, deploy]
-    if: needs.deploy.result == 'success' && github.ref == 'refs/heads/dev'
+    if: needs.deploy.outputs.published == 'true' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

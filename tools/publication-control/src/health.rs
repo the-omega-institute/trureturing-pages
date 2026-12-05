@@ -179,6 +179,18 @@ pub fn deployment_progress(reader: &mut impl Reader, now: DateTime<Utc>) -> Resu
         ))?;
         for state in statuses.as_array().ok_or("deployment states missing")? {
             if state["state"] == "success" {
+                // A verified duplicate can finish the environment job without
+                // running publication. Only the publisher supplies this URL.
+                match state["environment_url"].as_str() {
+                    None | Some("") => continue,
+                    Some(
+                        "https://www.trureturing.org/"
+                        | "http://www.trureturing.org/"
+                        | "https://www.trureturing.org"
+                        | "http://www.trureturing.org",
+                    ) => {}
+                    _ => return Err("foreign successful deployment URL".into()),
+                }
                 let time = date(&state["created_at"])?;
                 if time > now + Duration::minutes(5) {
                     return Err("future deployment time".into());
@@ -546,7 +558,10 @@ mod tests {
                 return Ok(json!([{"id":1,"environment":"github-pages","ref":"dev"}]));
             }
             if path.contains("/deployments/1/statuses?") {
-                return Ok(json!([{"state":"success","created_at":"2026-12-02T14:45:00Z"}]));
+                return Ok(
+                    json!([{"state":"success","created_at":"2026-12-02T14:45:00Z",
+                    "environment_url":"https://www.trureturing.org/"}]),
+                );
             }
             if path.contains("/jobs?") {
                 return Ok(
@@ -932,7 +947,8 @@ mod tests {
         impl Reader for Progress {
             fn get(&mut self, path: &str) -> Result<Value, String> {
                 if path.contains("/deployments/1/statuses?") {
-                    return Ok(json!([{"state":"success","created_at":self.built_at}]));
+                    return Ok(json!([{"state":"success","created_at":self.built_at,
+                        "environment_url":"https://www.trureturing.org/"}]));
                 }
                 Fake {
                     runs: vec![run(3, "success"), run(2, "failure")],
@@ -956,6 +972,37 @@ mod tests {
             inspect(&mut reader, &status(), now())["downstream_ok"],
             true
         );
+    }
+
+    #[test]
+    fn duplicate_environment_success_is_not_a_new_publication() {
+        struct Duplicate(Fake);
+        impl Reader for Duplicate {
+            fn get(&mut self, path: &str) -> Result<Value, String> {
+                if path.contains("/deployments?") {
+                    return Ok(json!([
+                        {"id":2,"environment":"github-pages","ref":"dev"},
+                        {"id":1,"environment":"github-pages","ref":"dev"}]));
+                }
+                if path.contains("/deployments/2/statuses?") {
+                    return Ok(
+                        json!([{"state":"success","created_at":"2026-12-02T14:55:00Z",
+                        "environment_url":""}]),
+                    );
+                }
+                self.0.get(path)
+            }
+        }
+        let mut failure = run(2, "failure");
+        failure["updated_at"] = json!("2026-12-02T14:50:00Z");
+        let mut reader = Duplicate(Fake {
+            runs: vec![run(3, "success"), failure],
+            reads: 0,
+        });
+        let report = deployment_progress(&mut reader, now()).unwrap();
+        assert_eq!(report["last_successful_deployment"], 1);
+        assert_eq!(report["healthy"], false);
+        assert_eq!(report["unresolved_build_failures"][0]["run_id"], 2);
     }
 
     #[test]

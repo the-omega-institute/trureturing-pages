@@ -147,6 +147,18 @@ separate, bounded correction to the Pages read model.
 An explicit `--requested-digest` is admitted only if already ingested (a no-op)
 or the oldest eligible missing release. It cannot jump over the queue.
 
+A release can become visible between selection and acquisition as the Pages CDN
+converges after publication. The acquisition adapter reports that duplicate to
+the Rust publication controller with a distinct exit code. The controller
+independently reads the public deployment manifest, Library history and receipt
+ledger, and requires an exact release/source binding and a matching deployed
+receipt. Only then does the request complete without another build or upload.
+Conflicting, incomplete or unavailable evidence remains a failure. Explicit
+`rebuild_current` requests continue through the existing verified rebuild path.
+Duplicate requests skip translation dispatch and do not extend the publication
+queue. A successful no-op still cannot clear an unrelated failed build; a real
+successful deployment supplies that recovery evidence.
+
 An individual `Problems/*.md` parse failure is quarantined by the existing
 Library builder, so an immutable release with one malformed dossier can still
 be ingested. The public `data/library-history.v1.json` records each release's

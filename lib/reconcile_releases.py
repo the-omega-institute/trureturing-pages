@@ -677,6 +677,8 @@ def parser():
     acquire.add_argument("--previous-url")
     acquire.add_argument("--verified-json", type=Path, required=True)
     acquire.add_argument("--rebuild-current", action="store_true")
+    acquire.add_argument("--report-already-present", action="store_true",
+                         help="return code 3 for the Rust controller to independently verify a duplicate")
     ingest = commands.add_parser("ingest", help="verify and archive an already projected Atlas via build_library")
     ingest.add_argument("--bundle", type=Path, required=True)
     ingest.add_argument("--graph", type=Path, required=True)
@@ -754,6 +756,8 @@ def main(argv=None):
             verified = acquire_release(release, args.output, args.bundle, GitHub(args.repository).download, args.previous_url,
                                        rebuild_current=args.rebuild_current)
             if verified is None:
+                if args.report_already_present:
+                    return 3
                 raise ValueError("release is already in history; re-run preflight before building")
             living_library.write_bytes(args.verified_json, (json.dumps(verified, indent=2) + "\n").encode())
         elif args.command == "ingest":

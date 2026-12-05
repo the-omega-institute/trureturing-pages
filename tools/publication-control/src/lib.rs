@@ -1,4 +1,5 @@
 //! Rolling deployment admission owned by Pages, not by research producers.
+pub mod acquisition;
 pub mod deployment;
 pub mod health;
 pub mod publication_queue;
