@@ -15,7 +15,8 @@ sys.path.insert(0,str(ROOT))
 from lib.living_library import validate_index, archive_json, render_research
 from lib.knowledge_pages import render_knowledge_site
 from lib.vertical_smoke import MAX_FILE_BYTES
-BASE='https://the-omega-institute.github.io/trureturing-pages/'
+# The repository alias redirects to HTTP and a separate, older cache view.
+BASE='https://www.trureturing.org/'
 MAX_TRANSFER_BYTES=64*1024*1024
 
 

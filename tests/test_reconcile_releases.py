@@ -539,6 +539,16 @@ class ReconciliationWorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["jobs"]["deploy"]["outputs"]["published"],
                          "${{ steps.deployment.outcome == 'success' }}")
 
+    def test_live_consumers_use_the_https_site_without_the_http_alias_redirect(self):
+        workflow = self.workflow("pages.yml")
+        scripts = "\n".join(step.get("run", "") for job in workflow["jobs"].values() for step in job["steps"])
+        self.assertNotIn("github.io", scripts)
+        for line in scripts.splitlines():
+            if "--previous-url" in line:
+                self.assertIn("https://www.trureturing.org/", line)
+        from tools import build_reading_preview
+        self.assertEqual(build_reading_preview.BASE, "https://www.trureturing.org/")
+
 
 if __name__ == "__main__":
     unittest.main()
