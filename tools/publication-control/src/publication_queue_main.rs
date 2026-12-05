@@ -1,4 +1,5 @@
 use pages_publication_control::{
+    PAGES_INDEX_CACHE_SECONDS, acquisition,
     health::{PAGES, Reader},
     publication_queue,
 };
@@ -7,8 +8,104 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{Read, Write},
-    time::Duration,
+    process::Command,
+    time::{Duration, Instant},
 };
+
+fn public_json(
+    client: &Client,
+    path: &str,
+    deadline: Instant,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(
+            "public duplicate evidence did not converge within the Pages cache lifetime".into(),
+        );
+    }
+    // Public evidence never receives the Actions token. Redirects are disabled.
+    let response = client
+        .get(format!("https://www.trureturing.org/{path}"))
+        .query(&[(
+            "acquisition",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        )])
+        .header("Cache-Control", "no-cache")
+        .timeout(remaining.min(Duration::from_secs(30)))
+        .send()?
+        .error_for_status()?;
+    let mut bytes = Vec::new();
+    response.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("public acquisition evidence exceeds byte bound".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn acquire(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let argument = |key: &str| -> Result<&str, Box<dyn std::error::Error>> {
+        let positions: Vec<_> = args.iter().enumerate().filter(|(_, a)| *a == key).collect();
+        if positions.len() != 1 {
+            return Err(format!("one {key} is required").into());
+        }
+        Ok(args
+            .get(positions[0].0 + 1)
+            .ok_or("acquisition argument missing")?
+            .as_str())
+    };
+    let digest = argument("--digest")?;
+    let source = argument("--source-commit")?;
+    let status = Command::new("python")
+        .args(["-m", "lib.reconcile_releases", "acquire"])
+        .args(args)
+        .arg("--report-already-present")
+        .status()?;
+    let already_present = match status.code() {
+        Some(0) => false,
+        Some(3) if !args.iter().any(|a| a == "--rebuild-current") => {
+            let client = Client::builder()
+                .timeout(Duration::from_secs(30))
+                .redirect(Policy::none())
+                .user_agent("pages-publication-queue")
+                .build()?;
+            // All three indexes must describe the same serving publication.
+            // A briefly mixed CDN view can be re-read; an unconfirmed duplicate
+            // remains a real failure, never an unverified success.
+            let deadline = Instant::now() + Duration::from_secs(PAGES_INDEX_CACHE_SECONDS.into());
+            loop {
+                let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+                    let history = public_json(&client, "data/library-history.v1.json", deadline)?;
+                    let receipts =
+                        public_json(&client, "data/ingestion-receipts.v1.json", deadline)?;
+                    let manifest = public_json(&client, "deployment-manifest.v1.json", deadline)?;
+                    acquisition::verify_published(&history, &receipts, &manifest, digest, source)?;
+                    Ok(())
+                })();
+                if result.is_ok() {
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    result?;
+                }
+                std::thread::sleep(remaining.min(Duration::from_secs(5)));
+            }
+            eprintln!(
+                "::notice::Release {digest} at {source} is already publicly deployed; completing this duplicate request."
+            );
+            true
+        }
+        _ => return Err("release acquisition failed; see producer error above".into()),
+    };
+    if let Ok(path) = env::var("GITHUB_OUTPUT") {
+        writeln!(
+            fs::OpenOptions::new().append(true).open(path)?,
+            "already_present={already_present}"
+        )?;
+    }
+    println!("{}", json!({"already_present":already_present}));
+    Ok(())
+}
 
 struct GitHub {
     client: Client,
@@ -41,6 +138,7 @@ impl Reader for GitHub {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("acquire") => acquire(&args[2..])?,
         Some("select") => {
             let file = args.get(2).ok_or("plan path required")?;
             let mut bytes = Vec::new();
@@ -128,7 +226,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
             }
         }
-        _ => return Err("expected select, wake or complete".into()),
+        _ => return Err("expected acquire, select, wake or complete".into()),
     }
     Ok(())
 }

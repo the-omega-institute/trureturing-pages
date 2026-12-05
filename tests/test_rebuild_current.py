@@ -345,11 +345,11 @@ class RebuildWorkflowTests(unittest.TestCase):
         self.assertIn("lib.pages_incremental restore", checkpoint["run"])
         self.assertIn("--previous-url", checkpoint["run"])
         scripts = [step.get("run", "") for step in steps]
-        for marker in ("lib.reconcile_releases acquire", "lib.reconcile_releases ingest"):
+        for marker in ("--bin pages-publication-queue -- acquire", "lib.reconcile_releases ingest"):
             script = next(script for script in scripts if marker in script)
             self.assertIn("--rebuild-current", script)
         order = [next(i for i, script in enumerate(scripts) if marker in script) for marker in (
-            "lib.reconcile_releases acquire", "lib.vertical_smoke verify", "lib.vertical_smoke build-basic",
+            "--bin pages-publication-queue -- acquire", "lib.vertical_smoke verify", "lib.vertical_smoke build-basic",
             "lib.reconcile_releases repair-history", "lib.reconcile_releases ingest",
             "lib.version_status --observe-source --output _site", "lib.vertical_smoke freshness",
         )]

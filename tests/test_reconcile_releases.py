@@ -402,6 +402,25 @@ class IngestionTests(unittest.TestCase):
         self.assertFalse(self.history_path.exists())
         self.assertFalse(self.receipts_path.exists())
 
+    def test_cli_reports_duplicate_to_rust_without_claiming_success_or_writing_a_bundle(self):
+        self.ingest()
+        args = ["acquire", "--digest", self.release,
+                "--source-commit", self.verified["source_commit"],
+                "--output", str(self.output), "--bundle", str(self.root / "acquired"),
+                "--verified-json", str(self.root / "verified.json")]
+        with patch.object(reconcile.GitHub, "download", side_effect=AssertionError("duplicate download")):
+            self.assertEqual(reconcile.main(args), 1)
+            self.assertEqual(reconcile.main(args + ["--report-already-present"]), 3)
+        self.assertFalse((self.root / "acquired").exists())
+        self.assertFalse((self.root / "verified.json").exists())
+
+    def test_cli_duplicate_protocol_preserves_source_verification_failures(self):
+        args = ["acquire", "--digest", self.release, "--source-commit", "f" * 40,
+                "--bundle", str(self.root / "acquired"), "--output", str(self.output),
+                "--verified-json", str(self.root / "verified.json"), "--report-already-present"]
+        with patch.object(reconcile, "acquire_release", side_effect=ValueError("source differs")):
+            self.assertEqual(reconcile.main(args), 1)
+
     def test_checkpoint_verifies_content_and_preserves_current_remote_history(self):
         self.ingest()
         (self.output / "deployment-manifest.v1.json").write_text(json.dumps({"schema": "pages-deployment-manifest.v1", "release_digest": self.release}))
@@ -492,7 +511,7 @@ class ReconciliationWorkflowTests(unittest.TestCase):
         self.assertLess(cache, acquisition)
         for step in steps[acquisition:]:
             script = step.get("run", "")
-            if any(marker in script for marker in ("lib.reconcile_releases acquire", "dotnet ", "lib.reconcile_releases ingest")):
+            if any(marker in script for marker in ("--bin pages-publication-queue -- acquire", "dotnet ", "lib.reconcile_releases ingest")):
                 self.assertIn("cache-hit != 'true'", step["if"])
         ingest = next(i for i, step in enumerate(steps) if "lib.reconcile_releases ingest" in step.get("run", ""))
         receipt_check = next(i for i, step in enumerate(steps) if "ingestion-receipts.v1.json" in step.get("run", ""))
@@ -507,6 +526,28 @@ class ReconciliationWorkflowTests(unittest.TestCase):
         self.assertLess(save, freshness)
         self.assertLess(freshness, publish)
         self.assertNotIn("cache-hit", steps[freshness].get("if", ""))
+
+    def test_verified_duplicate_skips_all_build_and_publication_effects(self):
+        workflow = self.workflow("pages.yml")
+        steps = workflow["jobs"]["deploy"]["steps"]
+        acquire = next(i for i, step in enumerate(steps) if step.get("id") == "acquire")
+        publish = next(i for i, step in enumerate(steps) if step.get("id") == "deployment")
+        for step in steps[acquire + 1:publish + 1]:
+            with self.subTest(step=step.get("name", step.get("uses"))):
+                self.assertIn("steps.acquire.outputs.already_present != 'true'", step.get("if", ""))
+        self.assertIn("needs.deploy.outputs.published == 'true'", workflow["jobs"]["request-translations"]["if"])
+        self.assertEqual(workflow["jobs"]["deploy"]["outputs"]["published"],
+                         "${{ steps.deployment.outcome == 'success' }}")
+
+    def test_live_consumers_use_the_https_site_without_the_http_alias_redirect(self):
+        workflow = self.workflow("pages.yml")
+        scripts = "\n".join(step.get("run", "") for job in workflow["jobs"].values() for step in job["steps"])
+        self.assertNotIn("github.io", scripts)
+        for line in scripts.splitlines():
+            if "--previous-url" in line:
+                self.assertIn("https://www.trureturing.org/", line)
+        from tools import build_reading_preview
+        self.assertEqual(build_reading_preview.BASE, "https://www.trureturing.org/")
 
 
 if __name__ == "__main__":

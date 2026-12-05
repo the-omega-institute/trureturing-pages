@@ -147,6 +147,19 @@ separate, bounded correction to the Pages read model.
 An explicit `--requested-digest` is admitted only if already ingested (a no-op)
 or the oldest eligible missing release. It cannot jump over the queue.
 
+A release can become visible between selection and acquisition as the Pages CDN
+converges after publication. The acquisition adapter reports that duplicate to
+the Rust publication controller with a distinct exit code. The controller
+independently reads the public deployment manifest, Library history and receipt
+ledger, and requires an exact release/source binding and a matching deployed
+receipt. It waits at most the advertised 600-second Pages index cache lifetime
+for these files to agree. Only then does the request complete without another build or upload.
+Conflicting, incomplete or unavailable evidence remains a failure. Explicit
+`rebuild_current` requests continue through the existing verified rebuild path.
+Duplicate requests skip translation dispatch and do not extend the publication
+queue. A successful no-op still cannot clear an unrelated failed build; a real
+successful deployment supplies that recovery evidence.
+
 An individual `Problems/*.md` parse failure is quarantined by the existing
 Library builder, so an immutable release with one malformed dossier can still
 be ingested. The public `data/library-history.v1.json` records each release's
@@ -241,9 +254,14 @@ has fifty minutes and the active run has eighty from the admission job's actual
 start; time in the shared pending slot does not spend that window. The first outstanding eligible
 release starts a ninety-minute progress window, extended only by an actual
 successful deployment; newer releases cannot keep a stuck consumer deferred.
-An otherwise healthy deployment gets
-five minutes for public CDN propagation. Queued-only jobs, unknown identities,
-stale observations, expired bounds and unresolved failures do not qualify.
+An otherwise healthy deployment gets the advertised 600-second Pages index
+cache lifetime for public CDN propagation. A last-good zero-lag observation can
+qualify only when it predates that real deployment and a subsequent refresh
+failed at receipt/history acquisition. Its raw observation remains last-good;
+the ten-minute window is anchored to the real publication and cannot be renewed
+by no-ops. Active failed jobs or steps remain actionable. Queued-only jobs,
+unknown identities, stale observations, expired bounds and unresolved failures
+do not qualify.
 
 During that evidenced transition the health workflow reports a notice with the
 run, stage and deadline. The display monitor consumes that workflow outcome for
