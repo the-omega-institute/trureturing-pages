@@ -695,7 +695,7 @@ jobs:
 
   request-translations:
     needs: [prepare, deploy]
-    if: needs.deploy.outputs.published == 'true' && github.ref == 'refs/heads/dev'
+    if: needs.deploy.result == 'success' && needs.deploy.outputs.published == 'true' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
