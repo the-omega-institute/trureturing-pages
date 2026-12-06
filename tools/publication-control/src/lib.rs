@@ -1,5 +1,6 @@
 //! Rolling deployment admission owned by Pages, not by research producers.
 pub mod acquisition;
+pub mod observation_read;
 
 /// Pages serves mutable publication indexes with Cache-Control: max-age=600.
 pub const PAGES_INDEX_CACHE_SECONDS: u32 = 600;

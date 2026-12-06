@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 
 from lib import reconcile_releases as reconcile
+from lib.native_observation_read import ObservationReader
 
 BRANCH = "pages-sync-status"
 PATH = "data/version-status.v1.json"
@@ -103,7 +104,7 @@ def observe(client, pages, live_source, dev_head, now):
 def publish(repository, source, revision):
     """Publish only a validated observed snapshot with ordinary GitHub API writes."""
     from lib.version_status import validate_status
-    client = reconcile.GitHub(repository)
+    client = ObservationReader(repository)
     value = validate_status(reconcile.read_json(Path(source).read_bytes()))
     if value["publication"] != "observed":
         raise ValueError("unserved on-deploy snapshots cannot be published as observations")

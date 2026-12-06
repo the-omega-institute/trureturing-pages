@@ -84,10 +84,17 @@ admission, freshness, ingestion, permissions and environment remain in force.
 Release inventory acquisition runs in the Rust `pages-release-inventory` provider.
 It reads ten releases per page, preserving all release and asset metadata, with
 the existing 16 MiB response limit and a 128 MiB / 1,000-page inventory limit.
+If new releases shift pagination offsets, Rust discards the partial observation
+and restarts from page one with a new observation nonce, for at most three
+complete attempts. Invalid metadata and exhausted observations still fail.
+Diagnostic branch reads use `pages-observation-read`: the Rust reader retries
+transient HTTP/transport failures at most three times and preserves explicit
+404 handling. Python only adapts the command response; diagnostic writes are
+not retried after an ambiguous response.
 The upstream's module-cache releases made a 100-release page exceed 16 MiB;
 smaller pages preserve the byte limit while allowing complete observations.
 Transient requests have three attempts and a 30-second timeout. Invalid JSON,
-duplicate object keys, repeated release IDs and exhausted bounds fail the
+duplicate object keys, persistently repeated release IDs and exhausted bounds fail the
 observation. Python entry points only invoke the native reader; the existing
 release selection, provenance and ingestion gates consume its complete result.
 
