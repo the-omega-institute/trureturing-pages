@@ -19,6 +19,10 @@ name = "pages-deploy"
 path = "src/deploy_main.rs"
 
 [[bin]]
+name = "pages-observation-read"
+path = "src/observation_read_main.rs"
+
+[[bin]]
 name = "pages-publication-queue"
 path = "src/publication_queue_main.rs"
 

@@ -4,13 +4,40 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lib import sync_observation as sync
 from lib.reconcile_releases import REPOSITORY
 
 A, B = 'a' * 40, 'b' * 40
 NOW = '2026-10-02T07:00:00Z'
+
+
+class NativeObservationAdapterTests(unittest.TestCase):
+    def test_read_delegates_to_rust_with_credentials_in_stdin(self):
+        from lib.native_observation_read import ObservationReader
+        with patch('lib.native_observation_read.subprocess.run', return_value=Mock(
+                returncode=0, stdout='{"status":200,"value":{"sha":"bound"}}')) as run, \
+             patch.dict('os.environ', {'GH_TOKEN': 'private-token'}):
+            self.assertEqual(ObservationReader('owner/pages').get_json('contents/diagnostic'), {'sha': 'bound'})
+        command = run.call_args.args[0]
+        self.assertIn('pages-observation-read', command)
+        self.assertNotIn('private-token', command)
+        request = json.loads(run.call_args.kwargs['input'])
+        self.assertEqual(request, {'repository': 'owner/pages', 'path': 'contents/diagnostic', 'token': 'private-token'})
+
+    def test_only_explicit_not_found_can_create_missing_diagnostic_state(self):
+        from lib.native_observation_read import ObservationReader
+        from urllib.error import HTTPError
+        with patch('lib.native_observation_read.subprocess.run', return_value=Mock(
+                returncode=0, stdout='{"status":404}')):
+            with self.assertRaises(HTTPError) as failure:
+                ObservationReader('owner/pages').get_json('contents/diagnostic')
+            self.assertEqual(failure.exception.code, 404)
+        with patch('lib.native_observation_read.subprocess.run', return_value=Mock(
+                returncode=1, stderr='observation HTTP 504')):
+            with self.assertRaisesRegex(ValueError, '504'):
+                ObservationReader('owner/pages').get_json('contents/diagnostic')
 
 
 class Client:
@@ -89,7 +116,7 @@ class SourceObservationTests(unittest.TestCase):
         client.get_json = lambda path: {'ref': 'refs/heads/' + sync.BRANCH} if path.startswith('git/') else previous
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / 'status.json'; source.write_text(json.dumps(value))
-            with patch.object(sync.reconcile, 'GitHub', return_value=client), \
+            with patch.object(sync, 'ObservationReader', return_value=client), \
                  patch.object(sync.subprocess, 'run', return_value=type('Result', (), {'stdout': '{}'})()) as execute:
                 sync.publish('owner/pages', source, A)
                 self.assertEqual(execute.call_count, 1)
@@ -101,7 +128,7 @@ class SourceObservationTests(unittest.TestCase):
                 self.assertEqual(json.loads(base64.b64decode(payload['content'])), value)
             old['observation']['checked_at'] = '2099-01-01T00:00:00Z'
             previous['content'] = base64.b64encode(json.dumps(old).encode()).decode()
-            with patch.object(sync.reconcile, 'GitHub', return_value=client), patch.object(sync.subprocess, 'run') as execute:
+            with patch.object(sync, 'ObservationReader', return_value=client), patch.object(sync.subprocess, 'run') as execute:
                 with self.assertRaisesRegex(ValueError, 'newer observation'):
                     sync.publish('owner/pages', source, A)
                 execute.assert_not_called()

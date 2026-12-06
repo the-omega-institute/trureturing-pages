@@ -9,10 +9,15 @@ pub const PAGE_SIZE: usize = 10;
 pub const PAGE_BYTES: usize = 16 * 1024 * 1024;
 const INVENTORY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_PAGES: usize = 1000;
+const PAGINATION_RETRIES: usize = 3;
+const CHANGED: &str = "release listing changed during pagination; retry the observation";
 
 // Keep the existing consumer's rejection of duplicate JSON keys. Ordinary
 // serde_json::Value deserialization would silently keep the last occurrence.
 struct Strict(Value);
+pub(crate) fn parse_json(raw: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice::<Strict>(raw).map(|value| value.0)
+}
 impl<'de> Deserialize<'de> for Strict {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct JsonVisitor;
@@ -87,9 +92,7 @@ pub fn collect(mut read: impl FnMut(usize) -> Result<Vec<u8>, String>) -> Result
                 .filter(|id| *id > 0)
                 .ok_or("release id missing")?;
             if !ids.insert(id) {
-                return Err(
-                    "release listing changed during pagination; retry the observation".into(),
-                );
+                return Err(CHANGED.into());
             }
             releases.push(row.clone());
         }
@@ -119,60 +122,174 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
         .user_agent("pages-native-release-inventory")
         .build()
         .map_err(|e| e.to_string())?;
-    let observation = chrono::Utc::now()
-        .timestamp_nanos_opt()
-        .unwrap_or_default()
-        .to_string();
-    collect(|page| {
-        for attempt in 0..3 {
-            let mut request = client
-                .get(format!(
-                    "https://api.github.com/repos/{repository}/releases"
-                ))
-                .header("Accept", "application/vnd.github+json")
-                .header("Cache-Control", "no-cache")
-                .query(&[
-                    ("per_page", PAGE_SIZE.to_string()),
-                    ("page", page.to_string()),
-                    ("pages_observation", observation.clone()),
-                ]);
-            if !token.is_empty() {
-                request = request.bearer_auth(token);
-            }
-            let result = (|| {
-                let response = request
-                    .send()
-                    .map_err(|_| (true, "release metadata request failed".to_owned()))?;
-                let status = response.status();
-                if !status.is_success() {
-                    return Err((
-                        matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504),
-                        format!("release metadata HTTP {}", status.as_u16()),
-                    ));
+    // A fresh nonce and a new collection discard all rows from a moving
+    // listing. Retrying one page cannot repair offsets shifted by a new release.
+    let observations: Vec<_> = (0..PAGINATION_RETRIES)
+        .map(|attempt| {
+            format!(
+                "{}-{attempt}",
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            )
+        })
+        .collect();
+    observe_consistent(
+        |pagination_attempt, page| {
+            for attempt in 0..3 {
+                let mut request = client
+                    .get(format!(
+                        "https://api.github.com/repos/{repository}/releases"
+                    ))
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Cache-Control", "no-cache")
+                    .query(&[
+                        ("per_page", PAGE_SIZE.to_string()),
+                        ("page", page.to_string()),
+                        (
+                            "pages_observation",
+                            observations[pagination_attempt].clone(),
+                        ),
+                    ]);
+                if !token.is_empty() {
+                    request = request.bearer_auth(token);
                 }
-                let mut raw = Vec::new();
-                response
-                    .take(PAGE_BYTES as u64 + 1)
-                    .read_to_end(&mut raw)
-                    .map_err(|_| (true, "release metadata body read failed".to_owned()))?;
-                Ok(raw)
-            })();
-            match result {
-                Ok(raw) => return Ok(raw),
-                Err((true, _)) if attempt < 2 => {
-                    std::thread::sleep(Duration::from_secs(attempt + 1))
+                let result = (|| {
+                    let response = request
+                        .send()
+                        .map_err(|_| (true, "release metadata request failed".to_owned()))?;
+                    let status = response.status();
+                    if !status.is_success() {
+                        return Err((
+                            matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504),
+                            format!("release metadata HTTP {}", status.as_u16()),
+                        ));
+                    }
+                    let mut raw = Vec::new();
+                    response
+                        .take(PAGE_BYTES as u64 + 1)
+                        .read_to_end(&mut raw)
+                        .map_err(|_| (true, "release metadata body read failed".to_owned()))?;
+                    Ok(raw)
+                })();
+                match result {
+                    Ok(raw) => return Ok(raw),
+                    Err((true, _)) if attempt < 2 => {
+                        std::thread::sleep(Duration::from_secs(attempt + 1))
+                    }
+                    Err((_, error)) => return Err(format!("{repository} page {page}: {error}")),
                 }
-                Err((_, error)) => return Err(format!("{repository} page {page}: {error}")),
             }
+            Err("release metadata attempts exhausted".into())
+        },
+        std::thread::sleep,
+    )
+}
+
+fn observe_consistent(
+    mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+    mut pause: impl FnMut(Duration),
+) -> Result<Value, String> {
+    for pagination_attempt in 0..PAGINATION_RETRIES {
+        let result = collect(|page| read(pagination_attempt, page));
+        match result {
+            Ok(value) => return Ok(value),
+            Err(error) if error == CHANGED && pagination_attempt + 1 < PAGINATION_RETRIES => {
+                pause(Duration::from_secs((pagination_attempt + 1) as u64));
+            }
+            Err(error) => return Err(error),
         }
-        Err("release metadata attempts exhausted".into())
-    })
+    }
+    Err("release inventory pagination retries exhausted".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn rows(start: usize, count: usize) -> Vec<u8> {
+        serde_json::to_vec(
+            &(start..start + count)
+                .map(|id| json!({"id":id}))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn moving_listing_restarts_from_page_one_and_discards_partial_rows() {
+        let mut reads = Vec::new();
+        let mut waits = Vec::new();
+        let result = observe_consistent(
+            |attempt, page| {
+                reads.push((attempt, page));
+                Ok(match (attempt, page) {
+                    (0, 1) => rows(1, PAGE_SIZE),
+                    (0, 2) => rows(10, 1), // New release shifted the second page.
+                    (1, 1) => rows(100, PAGE_SIZE),
+                    (1, 2) => rows(110, 1),
+                    _ => panic!("unexpected observation read"),
+                })
+            },
+            |wait| waits.push(wait),
+        )
+        .unwrap();
+        assert_eq!(reads, [(0, 1), (0, 2), (1, 1), (1, 2)]);
+        assert_eq!(waits, [Duration::from_secs(1)]);
+        assert_eq!(result.as_array().unwrap().len(), 11);
+        assert_eq!(result[0]["id"], 100);
+        assert_eq!(result[10]["id"], 110);
+    }
+
+    #[test]
+    fn repeatedly_moving_listing_exhausts_three_observations_without_partial_success() {
+        let mut starts = Vec::new();
+        let result = observe_consistent(
+            |attempt, page| {
+                if page == 1 {
+                    starts.push(attempt);
+                }
+                Ok(rows(1, if page == 1 { PAGE_SIZE } else { 1 }))
+            },
+            |_| {},
+        );
+        assert_eq!(result.unwrap_err(), CHANGED);
+        assert_eq!(starts, [0, 1, 2]);
+    }
+
+    #[test]
+    fn schema_bounds_and_unavailable_pages_do_not_restart_whole_observations() {
+        for raw in [
+            b"{}".to_vec(),
+            b"[{\"id\":1,\"id\":2}]".to_vec(),
+            rows(1, PAGE_SIZE + 1),
+            vec![b' '; PAGE_BYTES + 1],
+        ] {
+            let mut reads = 0;
+            assert!(
+                observe_consistent(
+                    |_, _| {
+                        reads += 1;
+                        Ok(raw.clone())
+                    },
+                    |_| panic!("invalid data retried")
+                )
+                .is_err()
+            );
+            assert_eq!(reads, 1);
+        }
+        let mut reads = 0;
+        assert!(
+            observe_consistent(
+                |_, _| {
+                    reads += 1;
+                    Err("offline".into())
+                },
+                |_| panic!("page failure restarted observation")
+            )
+            .is_err()
+        );
+        assert_eq!(reads, 1);
+    }
 
     #[test]
     fn reads_every_page_and_preserves_publication_and_asset_metadata() {
