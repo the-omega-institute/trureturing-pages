@@ -227,6 +227,10 @@ test("a clean deployment preserves exact remote snapshots before appending its r
       manifestPath,
       output,
       previousUrl: "https://example.test/pages/",
+      readRemote: async (base, path) => {
+        const response = await globalThis.fetch(new URL(path, base));
+        return { status: response.status, body: await response.text() };
+      },
     });
     assert.equal(next.entries.length, 2);
     assert.deepEqual(next.entries[0], entry);
@@ -264,6 +268,10 @@ test("remote archive errors cannot silently reset evolution history", async () =
         manifestPath,
         output: root,
         previousUrl: "https://example.test/",
+        readRemote: async (base, path) => {
+          const response = await globalThis.fetch(new URL(path, base));
+          return { status: response.status, body: await response.text() };
+        },
       }),
       /refusing to erase/,
     );
@@ -275,6 +283,10 @@ test("remote archive errors cannot silently reset evolution history", async () =
           manifestPath,
           output: root,
           previousUrl: "https://example.test/",
+          readRemote: async (base, path) => {
+            const response = await globalThis.fetch(new URL(path, base));
+            return { status: response.status, body: await response.text() };
+          },
         })
       ).entries.length,
       1,

@@ -19,6 +19,10 @@ name = "pages-deploy"
 path = "src/deploy_main.rs"
 
 [[bin]]
+name = "pages-history-read"
+path = "src/history_read_main.rs"
+
+[[bin]]
 name = "pages-observation-read"
 path = "src/observation_read_main.rs"
 

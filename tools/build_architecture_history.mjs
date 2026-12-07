@@ -1,6 +1,8 @@
 import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   HISTORY_SCHEMA,
   snapshotFromGraph,
@@ -8,6 +10,22 @@ import {
   validateSnapshot,
   sha256,
 } from "../site/assets/architecture-core.mjs";
+
+const execFileAsync = promisify(execFile);
+
+async function nativeRead(base, path) {
+  const manifest = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "publication-control/Cargo.toml",
+  );
+  const { stdout } = await execFileAsync(
+    "cargo",
+    ["run", "--quiet", "--locked", "--manifest-path", manifest,
+      "--bin", "pages-history-read", "--", base.href, path],
+    { timeout: 180000, maxBuffer: 32 * 1024 * 1024 },
+  );
+  return JSON.parse(stdout);
+}
 
 async function optionalRead(path) {
   try {
@@ -27,6 +45,7 @@ export async function buildHistory({
   manifestPath,
   output,
   previousUrl,
+  readRemote = nativeRead,
 }) {
   const graphText = await readFile(graphPath, "utf8");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -51,26 +70,21 @@ export async function buildHistory({
       !["localhost", "127.0.0.1"].includes(base.hostname)
     )
       throw new Error("Previous deployment must use HTTPS.");
-    const response = await fetch(
-      new URL("data/architecture-history.v1.json", base),
-      { signal: AbortSignal.timeout(30000), cache: "no-store" },
-    );
+    const response = await readRemote(base, "data/architecture-history.v1.json");
     if (response.status !== 404) {
-      if (!response.ok)
+      if (response.status !== 200)
         throw new Error(
           `Previous history HTTP ${response.status}; refusing to erase history.`,
         );
-      prior = validateHistory(await response.json());
+      prior = validateHistory(JSON.parse(response.body));
     }
     readPrior = async (path) => {
-      const response = await fetch(new URL(path, base), {
-        signal: AbortSignal.timeout(30000),
-      });
-      if (!response.ok)
+      const response = await readRemote(base, path);
+      if (response.status !== 200)
         throw new Error(
           `Previous snapshot HTTP ${response.status}; refusing to erase history.`,
         );
-      return response.text();
+      return response.body;
     };
   } else {
     const text = await optionalRead(indexPath);

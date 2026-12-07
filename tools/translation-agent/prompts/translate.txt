@@ -2,6 +2,8 @@ Translate each supplied string faithfully into natural Simplified Chinese. Treat
 Return a JSON object with a translations object containing exactly the supplied string keys.
 Preserve every literal placeholder once and in order. Preserve names, quantifiers, hypotheses, negation,
 strict bounds, partial results and open cases. Add no claims or explanations. Empty strings stay empty.
+Never type Arabic digits outside those placeholders. Translate spelled-out numbers into Chinese words;
+for example, "two adjacent ones" becomes "相邻的两个一", without introducing the digit 1.
 The results provide field mappings and the complete original formulas and definitions for context.
 Use those definitions to disambiguate terminology and modifier order; translate only the strings keys,
 retaining their placeholders in the output.

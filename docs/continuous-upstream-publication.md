@@ -182,6 +182,15 @@ intermediary response across polling runs: an old dev head would otherwise rejec
 new successful CI sources as non-ancestors. Immutable artifact digests and source
 identity checks remain the admission evidence.
 
+Architecture history reads use the Rust `pages-history-read` helper. It retries
+HTTP 429/500/502/503/504, transport failures and interrupted bodies up to three
+total attempts, with one- and two-second delays. Reads are restricted to the
+canonical public history index and content-addressed snapshots, with redirects
+disabled, a 30-second request timeout and a 16 MiB response bound. The existing
+renderer still verifies the original snapshot bytes, SHA-256, schema and release
+binding before preserving history. An exhausted read or invalid snapshot stops
+deployment; it never becomes an empty archive.
+
 The report consumer retries transient metadata-read disconnects, timeouts and
 GitHub 500/502/503/504 responses up to three total attempts, with one- and
 two-second delays. Authorization, missing-input, validation and malformed
