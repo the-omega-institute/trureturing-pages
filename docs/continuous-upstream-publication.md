@@ -182,6 +182,15 @@ intermediary response across polling runs: an old dev head would otherwise rejec
 new successful CI sources as non-ancestors. Immutable artifact digests and source
 identity checks remain the admission evidence.
 
+Before public display inspection, the existing Rust `--monitor-ready` entry
+checks the publication observer's commit and the latest completed dev health
+run through the repository-scoped authenticated GitHub reader. The exact
+observer commit message, workflow/repository/branch identity, successful
+conclusion and three-hour freshness bounds remain required. Missing, failed,
+foreign, stale or unavailable evidence stops inspection. The shared public
+monitor checks the four site endpoints and browser reader; it receives no API
+credential. These two GitHub checks no longer consume anonymous API allowance.
+
 Architecture history reads use the Rust `pages-history-read` helper. It retries
 HTTP 429/500/502/503/504, transport failures and interrupted bodies up to three
 total attempts, with one- and two-second delays. Reads are restricted to the
