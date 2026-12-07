@@ -418,7 +418,30 @@ fn main() -> Result<()> {
                 env::var("GITHUB_REF")? == "refs/heads/dev",
                 "Expected dev workflow"
             );
-            let input = inputs(args.expected_release_digest.as_deref())?;
+            let input = match inputs(args.expected_release_digest.as_deref()) {
+                Ok(input) => input,
+                Err(error) if error.downcast_ref::<provider::SourcePending>().is_some() => {
+                    let pending = error.downcast_ref::<provider::SourcePending>().unwrap();
+                    outputs(
+                        args.github_output.as_ref(),
+                        &[
+                            ("has_work", "false".into()),
+                            ("pending", "unknown".into()),
+                            ("action_required", "false".into()),
+                        ],
+                    )?;
+                    report(
+                        &json!({"status":"deferred","reason":"awaiting-served-release",
+                        "expected_release_digest":pending.expected,"pending":null,"requests":0,
+                        "action_required":false,"resume":"next hourly source check"}),
+                    )?;
+                    eprintln!(
+                        "::notice::{error}; deferred until the next source check without a reservation."
+                    );
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             let (state, sha) = load_state()?;
             let admitted: Vec<String> = serde_json::from_value(input["admitted"].clone())?;
             let (task, next) = plan(

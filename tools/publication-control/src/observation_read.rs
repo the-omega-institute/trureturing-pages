@@ -8,15 +8,15 @@ pub const REFERENCE: &str = "git/ref/heads/pages-sync-status";
 pub const CONTENT: &str = "contents/data/version-status.v1.json?ref=pages-sync-status";
 
 #[derive(Debug)]
-enum ReadError {
+pub(crate) enum ReadError {
     Transient(String),
     Permanent(String),
 }
 
-fn attempts(
-    mut read: impl FnMut() -> Result<Value, ReadError>,
+pub(crate) fn attempts<T>(
+    mut read: impl FnMut() -> Result<T, ReadError>,
     mut pause: impl FnMut(Duration),
-) -> Result<Value, String> {
+) -> Result<T, String> {
     for attempt in 0..3 {
         match read() {
             Ok(value) => return Ok(value),

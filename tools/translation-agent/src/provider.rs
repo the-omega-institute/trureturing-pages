@@ -20,6 +20,42 @@ const SITE: &str = "https://www.trureturing.org/";
 pub const TRANSLATE: &str = include_str!("../prompts/translate.txt");
 pub const REVIEW: &str = include_str!("../prompts/review.txt");
 
+#[derive(Debug)]
+pub struct SourcePending {
+    pub expected: String,
+}
+impl std::fmt::Display for SourcePending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Published source has not reached requested release {}; no model work admitted",
+            self.expected
+        )
+    }
+}
+impl std::error::Error for SourcePending {}
+
+fn source_matches(source: &Value, manifest: &Value, expected: Option<&str>) -> Result<bool> {
+    c::validate_source(source)?;
+    ensure!(
+        manifest["schema"] == "pages-deployment-manifest.v1"
+            && manifest["source_commit"]
+                .as_str()
+                .is_some_and(|s| s.len() == 40
+                    && s.bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+            && manifest["release_digest"].as_str().is_some_and(|s| s
+                .strip_prefix("sha256:")
+                .is_some_and(|s| s.len() == 64
+                    && s.bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))),
+        "Invalid public deployment manifest"
+    );
+    Ok(source["source_commit"] == manifest["source_commit"]
+        && source["truth_release_digest"] == manifest["release_digest"]
+        && expected.is_none_or(|e| source["truth_release_digest"] == e))
+}
+
 fn command(program: &str, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
     let mut child = Command::new(program)
         .args(args)
@@ -106,18 +142,20 @@ fn source(expected: Option<&str>) -> Result<Value> {
             "{SITE}assets/research-translation-source.v1.json{suffix}"
         ))?;
         let manifest = read_json(&format!("{SITE}deployment-manifest.v1.json{suffix}"))?;
-        c::validate_source(&source)?;
-        if source["source_commit"] == manifest["source_commit"]
-            && source["truth_release_digest"] == manifest["release_digest"]
-            && expected.is_none_or(|e| source["truth_release_digest"] == e)
-        {
+        if source_matches(&source, &manifest, expected)? {
             return Ok(source);
         }
         if attempt < 5 {
             std::thread::sleep(Duration::from_secs(10));
         }
     }
-    bail!("Published source has not reached requested release; no model work admitted")
+    if let Some(expected) = expected {
+        return Err(SourcePending {
+            expected: expected.into(),
+        }
+        .into());
+    }
+    bail!("Published source and deployment manifest disagree; no model work admitted")
 }
 fn cache() -> Result<Value> {
     let value = github(
@@ -442,5 +480,43 @@ pub fn execute(value: Value) -> Result<Value> {
         }
         "item" => item(&value),
         _ => bail!("Unknown pipeline action"),
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    #[test]
+    fn only_a_valid_bound_source_is_admitted_for_the_expected_publication() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/reviewed.json")).unwrap();
+        let source = &fixture["source"];
+        let mut manifest = json!({"schema":"pages-deployment-manifest.v1",
+            "release_digest":source["truth_release_digest"],"source_commit":source["source_commit"]});
+        let expected = source["truth_release_digest"].as_str().unwrap();
+        assert!(source_matches(source, &manifest, Some(expected)).unwrap());
+        assert!(
+            !source_matches(
+                source,
+                &manifest,
+                Some(&format!("sha256:{}", "f".repeat(64)))
+            )
+            .unwrap()
+        );
+        manifest["source_commit"] = json!("f".repeat(40));
+        assert!(!source_matches(source, &manifest, None).unwrap());
+        manifest["schema"] = json!("invalid");
+        assert!(source_matches(source, &manifest, Some(expected)).is_err());
+        assert!(source_matches(&json!({}), &manifest, None).is_err());
+        let error: anyhow::Error = SourcePending {
+            expected: expected.into(),
+        }
+        .into();
+        assert!(error.downcast_ref::<SourcePending>().is_some());
+        assert!(
+            anyhow::anyhow!("provider offline")
+                .downcast_ref::<SourcePending>()
+                .is_none()
+        );
     }
 }

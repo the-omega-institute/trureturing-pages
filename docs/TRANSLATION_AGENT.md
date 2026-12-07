@@ -19,6 +19,11 @@ A successful Pages deployment dispatches `research-translations.yml` with its
 exact release digest. Before any model work, the agent checks the served source
 and deployment manifest against that coordinate. An hourly check at minute 47
 recovers a delayed CDN update, a missed dispatch or a remaining bounded batch.
+If valid public files have not reached the dispatched coordinate after the
+bounded source check, `prepare` reports `awaiting-served-release` and defers
+without reading or changing reservations or calling a model. Invalid source or
+manifest data and transport failures still fail. A source check without an
+expected release also fails if the source and manifest remain inconsistent.
 Healthy checks and already translated sources use no model calls. Accepted text
 is reused by the existing source-bound cache; publication refreshes the current
 site through `pages.yml`. That refresh wakes translation again, but the reviewed
