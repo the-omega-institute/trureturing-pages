@@ -162,6 +162,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|arg| arg == "--monitor-ready") {
         let ready = health::monitor_ready(&mut api, chrono::Utc::now())?;
+        if ready {
+            let checks = health::display_evidence(&mut api, chrono::Utc::now())?;
+            println!("{}", json!({"authenticated_display_checks":checks}));
+            if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
+                writeln!(
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)?,
+                    "Authenticated GitHub display checks\n\n```json\n{}\n```",
+                    serde_json::to_string_pretty(&checks)?
+                )?;
+            }
+        }
         if let Ok(path) = std::env::var("GITHUB_OUTPUT") {
             writeln!(
                 std::fs::OpenOptions::new().append(true).open(path)?,

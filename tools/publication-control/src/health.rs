@@ -86,6 +86,50 @@ pub fn monitor_ready(reader: &mut impl Reader, now: DateTime<Utc>) -> Result<boo
     Ok(created < now - Duration::minutes(15))
 }
 
+/// Preserve the two GitHub identity/freshness probes using the existing
+/// repository-scoped authenticated reader, before admitting public inspection.
+pub fn display_evidence(reader: &mut impl Reader, now: DateTime<Utc>) -> Result<Value, String> {
+    let commits = reader.get(&format!(
+        "repos/{PAGES}/commits?sha={BRANCH}&path=data/version-status.v1.json&per_page=1"
+    ))?;
+    let commits = commits
+        .as_array()
+        .ok_or("invalid publication observer inventory")?;
+    if commits.len() != 1
+        || commits[0]["commit"]["message"]
+            != "Observe served Pages release and upstream publication progress"
+        || !recent(&commits[0]["commit"]["committer"]["date"], now, 10800)?
+    {
+        return Err("publication-observer: missing, foreign or stale observation commit".into());
+    }
+    let id = workflow_id(reader, PAGES, "pipeline-health.yml")?;
+    let listing = reader.get(&format!(
+        "repos/{PAGES}/actions/workflows/{id}/runs?per_page=1&status=completed&branch=dev"
+    ))?;
+    let rows = listing["workflow_runs"]
+        .as_array()
+        .ok_or("invalid completed health inventory")?;
+    if rows.len() != 1 {
+        return Err("pipeline-health: latest completed dev run missing".into());
+    }
+    let run = &rows[0];
+    if run["path"] != ".github/workflows/pipeline-health.yml"
+        || run["head_branch"] != "dev"
+        || run["head_repository"]["full_name"] != PAGES
+        || run["status"] != "completed"
+        || run["conclusion"] != "success"
+        || !recent(&run["updated_at"], now, 10800)?
+    {
+        return Err("pipeline-health: latest completed dev run failed, is foreign or stale".into());
+    }
+    Ok(json!([
+        {"id":"publication-observer","state":"healthy",
+         "observed_at":commits[0]["commit"]["committer"]["date"]},
+        {"id":"pipeline-health","state":"healthy","run_id":run["id"],
+         "observed_at":run["updated_at"]}
+    ]))
+}
+
 pub fn workflow(
     reader: &mut impl Reader,
     repo: &str,
@@ -1187,5 +1231,94 @@ mod tests {
         reader.runs[0]["status"] = "completed".into();
         reader.runs[0]["conclusion"] = "failure".into();
         assert!(monitor_ready(&mut reader, now()).unwrap());
+    }
+
+    struct DisplayEvidence(Value);
+    impl Reader for DisplayEvidence {
+        fn get(&mut self, path: &str) -> Result<Value, String> {
+            if self.0["unavailable"] == true {
+                return Err("authenticated API unavailable".into());
+            }
+            match path {
+                p if p
+                    == format!(
+                        "repos/{PAGES}/commits?sha={BRANCH}&path=data/version-status.v1.json&per_page=1"
+                    ) =>
+                {
+                    Ok(self.0["commits"].clone())
+                }
+                p if p == format!("repos/{PAGES}/actions/workflows/pipeline-health.yml") => {
+                    Ok(self.0["workflow"].clone())
+                }
+                p if p
+                    == format!(
+                        "repos/{PAGES}/actions/workflows/7/runs?per_page=1&status=completed&branch=dev"
+                    ) =>
+                {
+                    Ok(self.0["runs"].clone())
+                }
+                _ => Err(format!("unexpected display evidence target: {path}")),
+            }
+        }
+    }
+    fn display_fixture() -> Value {
+        json!({
+            "workflow":{"id":7,"path":".github/workflows/pipeline-health.yml","state":"active"},
+            "commits":[{"commit":{"message":"Observe served Pages release and upstream publication progress",
+                "committer":{"date":"2026-12-02T14:50:00Z"}}}],
+            "runs":{"workflow_runs":[{"id":42,"path":".github/workflows/pipeline-health.yml",
+                "head_branch":"dev","head_repository":{"full_name":PAGES},"status":"completed",
+                "conclusion":"success","updated_at":"2026-12-02T14:55:00Z"}]}
+        })
+    }
+    #[test]
+    fn authenticated_display_checks_keep_both_original_identity_and_freshness_gates() {
+        let checks = display_evidence(&mut DisplayEvidence(display_fixture()), now()).unwrap();
+        assert_eq!(checks[0]["id"], "publication-observer");
+        assert_eq!(checks[1]["id"], "pipeline-health");
+        assert_eq!(checks[1]["run_id"], 42);
+        for (pointer, value) in [
+            ("/commits/0/commit/message", json!("unrelated commit")),
+            (
+                "/commits/0/commit/committer/date",
+                json!("2026-12-02T11:59:59Z"),
+            ),
+            (
+                "/commits/0/commit/committer/date",
+                json!("2026-12-02T15:05:01Z"),
+            ),
+            ("/runs/workflow_runs/0/conclusion", json!("failure")),
+            ("/runs/workflow_runs/0/status", json!("in_progress")),
+            (
+                "/runs/workflow_runs/0/path",
+                json!(".github/workflows/other.yml"),
+            ),
+            ("/runs/workflow_runs/0/head_branch", json!("other")),
+            (
+                "/runs/workflow_runs/0/head_repository/full_name",
+                json!("foreign/repo"),
+            ),
+            (
+                "/runs/workflow_runs/0/updated_at",
+                json!("2026-12-02T11:59:59Z"),
+            ),
+            (
+                "/runs/workflow_runs/0/updated_at",
+                json!("2026-12-02T15:05:01Z"),
+            ),
+            ("/workflow/state", json!("disabled_manually")),
+            ("/commits", json!([])),
+            ("/runs/workflow_runs", json!([])),
+        ] {
+            let mut fixture = display_fixture();
+            *fixture.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                display_evidence(&mut DisplayEvidence(fixture), now()).is_err(),
+                "{pointer}"
+            );
+        }
+        let mut fixture = display_fixture();
+        fixture["unavailable"] = true.into();
+        assert!(display_evidence(&mut DisplayEvidence(fixture), now()).is_err());
     }
 }
