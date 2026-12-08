@@ -42,7 +42,9 @@ async function originalArtifact(base, path, options, original) {
   return new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } });
 }
 export async function mappedFetch(base, path, input, options = {}, original = globalThis.fetch) {
-  if (IMMUTABLE.test(path)) return originalArtifact(base, path, options, original);
+  // Existing Library, Architecture and startup consumers verify these exact
+  // bytes. Preserve their response stream instead of buffering and hashing it twice.
+  if (IMMUTABLE.test(path)) return archiveFetch(base, path, options, original);
   const objects = await locations(base, original, options.cache === "reload");
   const item = objects[path];
   if (!item) return original(input, options);
