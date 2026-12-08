@@ -19,7 +19,7 @@ const ARCHIVE_REF: &str = "notes/pages-archives";
 const SCHEMA: &str = "pages-archive-locations.v1";
 const PUBLIC_CAP: u64 = 1_000_000_000;
 const OBJECT_CAP: u64 = 100_000_000;
-const MAP_CAP: u64 = 4 * 1024 * 1024;
+pub(crate) const MAP_CAP: u64 = 4 * 1024 * 1024;
 const BATCH_CAP: u64 = 256 * 1024 * 1024;
 
 fn hex(value: &str, length: usize) -> bool {
@@ -494,6 +494,7 @@ struct State {
     head: Option<String>,
     files: BTreeMap<String, TreeFile>,
     locations: Locations,
+    index_raw: Option<Vec<u8>>,
 }
 fn sha(value: &Value) -> Result<String, String> {
     value
@@ -509,6 +510,7 @@ fn load(api: &Api) -> Result<State, String> {
             head: None,
             files: BTreeMap::new(),
             locations: Locations::empty(),
+            index_raw: None,
         });
     };
     let head = sha(&reference["object"]["sha"])?;
@@ -547,7 +549,7 @@ fn load(api: &Api) -> Result<State, String> {
             },
         );
     }
-    let locations = if let Some(index) = files.get(INDEX_PATH) {
+    let (locations, index_raw) = if let Some(index) = files.get(INDEX_PATH) {
         let value = api.required(Method::GET, &format!("git/blobs/{}", index.blob), None)?;
         if value["encoding"] != "base64" {
             return Err("invalid archive index encoding".into());
@@ -563,9 +565,9 @@ fn load(api: &Api) -> Result<State, String> {
         if git_blob(&raw) != index.blob {
             return Err("archive index Git digest mismatch".into());
         }
-        decode_locations(&raw)?
+        (decode_locations(&raw)?, Some(raw))
     } else {
-        Locations::empty()
+        (Locations::empty(), None)
     };
     for (path, item) in &locations.objects {
         if !files
@@ -579,6 +581,7 @@ fn load(api: &Api) -> Result<State, String> {
         head: Some(head),
         files,
         locations,
+        index_raw,
     })
 }
 fn pending(local: &BTreeMap<String, Object>, state: &State) -> Result<Vec<Object>, String> {
@@ -744,7 +747,11 @@ pub fn publish(site: &Path) -> Result<Value, String> {
             state.head.as_deref(),
             &api.token,
         )?;
-        if git.write_blob(&raw)? != blob {
+        let previous = state
+            .index_raw
+            .as_deref()
+            .map(|raw| (state.files[INDEX_PATH].blob.as_str(), raw));
+        if git.write_index(&raw, previous)? != blob {
             return Err("archive index Git digest mismatch".into());
         }
         advance(
@@ -949,6 +956,7 @@ mod tests {
                 })
                 .collect(),
             locations: Locations::empty(),
+            index_raw: None,
         }
     }
     #[test]
