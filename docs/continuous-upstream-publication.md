@@ -217,6 +217,11 @@ Historical snapshot hashes and release bindings remain checked before output.
 The Rust generation-input classifier also excludes the independent health,
 publication and translation runtime sources from the render fingerprint;
 renderer, archive, layout, package and schema changes still invalidate it.
+The PR reading preview restores the same existing generated-site cache and
+reuses input bytes only when they match a digest from the fresh public indexes
+and manifest. It downloads missing or changed inputs and retains its existing
+384 MiB network budget and complete browser assertions. This avoids downloading
+the unchanged history and Atlas details on every presentation review.
 
 The report consumer retries transient metadata-read disconnects, timeouts and
 GitHub 500/502/503/504 responses up to three total attempts, with one- and

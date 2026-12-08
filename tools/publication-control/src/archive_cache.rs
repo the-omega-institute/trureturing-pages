@@ -60,6 +60,47 @@ pub fn read(root: &Path, path: &str) -> Result<Option<Vec<u8>>, String> {
     }
     Ok(Some(raw))
 }
+
+/// Preview consumers may reuse a mutable filename only when its bytes match
+/// the digest in the freshly fetched public manifest. An older version misses.
+pub fn read_bound(root: &Path, path: &str, expected: &str) -> Result<Option<Vec<u8>>, String> {
+    let key = expected
+        .strip_prefix("sha256:")
+        .ok_or("missing preview digest")?;
+    coordinate(&format!("data/library/{key}.json"))?;
+    if !path.starts_with("data/")
+        || path
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+        || path.contains(['\\', ':'])
+    {
+        return Err("foreign preview cache path".into());
+    }
+    let mut file = root.to_path_buf();
+    for part in std::iter::once("").chain(path.split('/')) {
+        file.push(part);
+        if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("preview cache cannot follow symlinks".into());
+        }
+    }
+    let source = match fs::File::open(file) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut raw = vec![];
+    source
+        .take(CAP + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    if raw.len() as u64 > CAP {
+        return Err("preview cache object exceeds bound".into());
+    }
+    if format!("{:x}", Sha256::digest(&raw)) != key {
+        return Ok(None);
+    }
+    Ok(Some(raw))
+}
 /// Move archive directories out before the old generated tree is discarded.
 /// Dynamic indexes, receipts, pages, layouts and build manifests are never reused.
 pub fn retain(site: &Path, cache: &Path) -> Result<(usize, u64), String> {
@@ -109,6 +150,53 @@ pub fn retain(site: &Path, cache: &Path) -> Result<(usize, u64), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_reuses_only_the_exact_fresh_manifest_digest_and_never_follows_links() {
+        let root = std::env::temp_dir().join(format!(
+            "pages-bound-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        fs::create_dir_all(root.join("data")).unwrap();
+        let raw = b"published graph bytes";
+        fs::write(root.join("data/graph.json"), raw).unwrap();
+        let expected = format!("sha256:{:x}", Sha256::digest(raw));
+        assert_eq!(
+            read_bound(&root, "data/graph.json", &expected)
+                .unwrap()
+                .unwrap(),
+            raw
+        );
+        assert!(
+            read_bound(
+                &root,
+                "data/graph.json",
+                &format!("sha256:{}", "f".repeat(64))
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            read_bound(&root, "data/missing.json", &expected)
+                .unwrap()
+                .is_none()
+        );
+        for path in [
+            "data/../secret",
+            "/data/graph.json",
+            "data//graph.json",
+            "data/a\\b",
+        ] {
+            assert!(read_bound(&root, path, &expected).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("data/graph.json"), root.join("data/link.json"))
+                .unwrap();
+            assert!(read_bound(&root, "data/link.json", &expected).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn mutable_indexes_and_escaped_or_foreign_paths_cannot_be_cached() {
         for path in [

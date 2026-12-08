@@ -22,7 +22,17 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - name: Check default English and canonical language navigation
         run: python tests/browser/default_language.py
+      - name: Reuse published immutable inputs for this preview
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            _site
+            _pages_cache
+          key: pages-preview-inputs-${{ github.run_id }}
+          restore-keys: pages-generated-v1-
       - name: Build with the currently published immutable data
+        env:
+          PAGES_PREVIEW_CACHE: _site
         run: python tools/build_reading_preview.py _reading_preview
       - name: Exercise the real browser and native module routes
         run: python tests/browser/reading_experience.py --site _reading_preview --output _reading_checks

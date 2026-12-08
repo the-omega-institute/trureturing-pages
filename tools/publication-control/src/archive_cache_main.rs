@@ -20,6 +20,14 @@ fn run() -> Result<(), String> {
                 None => std::process::exit(3),
             }
         }
+        Some("read-bound") if args.len() == 5 => {
+            match archive_cache::read_bound(Path::new(&args[2]), &args[3], &args[4])? {
+                Some(raw) => std::io::stdout()
+                    .write_all(&raw)
+                    .map_err(|e| e.to_string())?,
+                None => std::process::exit(3),
+            }
+        }
         Some("append-timeline" | "generation-paths") if args.len() == 2 => {
             let mut raw = vec![];
             std::io::stdin()
