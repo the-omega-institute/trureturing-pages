@@ -9,6 +9,7 @@ from http.client import IncompleteRead
 import io
 from itertools import chain
 import json
+import os
 import re
 import subprocess
 import time
@@ -31,6 +32,9 @@ SECTIONS = ("Problem", "Motivation", "Gap", "Route", "Falsifier", "Evidence", "T
 PROBLEM_SOURCES = ("doi", "arxiv_id", "url")
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).use(texmath_plugin, delimiters="brackets")
 REMOTE_USER_AGENT = "trureturing-pages/1.0"
+NATIVE_ARCHIVE = ['cargo', 'run', '--quiet', '--locked', '--manifest-path',
+                  str(Path(__file__).resolve().parents[1] / 'tools/publication-control/Cargo.toml'),
+                  '--bin', 'pages-archive-cache', '--']
 
 
 def render_math(renderer, tokens, idx, options, env):
@@ -226,6 +230,14 @@ def read_remote(base: str, path: str, optional=False) -> bytes | None:
     if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")):
         raise ValueError("Previous Library deployment must use HTTPS.")
     url = urljoin(base.rstrip("/") + "/", path)
+    archive_cache = os.environ.get('PAGES_ARCHIVE_CACHE')
+    if (archive_cache and base.rstrip('/') == 'https://www.trureturing.org'
+            and re.fullmatch(r'data/library/[a-f0-9]{64}\.json(?:\.gz)?', path)):
+        cached = subprocess.run([*NATIVE_ARCHIVE, 'read', archive_cache, path], capture_output=True)
+        if cached.returncode == 0:
+            return cached.stdout
+        if cached.returncode != 3:
+            raise ValueError(cached.stderr.decode(errors='replace'))
     for attempt in range(3):
         try:
             request = Request(url, headers={"User-Agent": REMOTE_USER_AGENT})
@@ -369,12 +381,40 @@ def iter_archives(entries: list, output: Path, previous_url: str | None = None, 
 
 
 def write_timeline(archived: Iterable[tuple[dict, dict, bytes]], output: Path) -> dict:
-    timeline = json.dumps(content_timeline(archived), ensure_ascii=False, separators=(",", ":")) + "\n"
+    return write_timeline_value(content_timeline(archived), output)
+
+
+def write_timeline_value(value: dict, output: Path) -> dict:
+    timeline = json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
     data = compress(timeline.encode())
     key = digest(data)
     path = f"data/library/{key[7:]}.json.gz"
     write_bytes(output / path, data)
     return {"path": path, "digest": key}
+
+
+def append_timeline(prior: dict, archived: Iterable[tuple[dict, dict, bytes]], snapshot: dict,
+                    output: Path, previous_url: str | None) -> dict:
+    """Existing archive checks remain; Rust appends only the new transition."""
+    latest = None
+    for _, latest, _ in archived:
+        pass
+    coordinate = prior['timeline']
+    key = coordinate.get('digest')
+    if (not isinstance(key, str) or not DIGEST.fullmatch(key)
+            or coordinate.get('path') not in (f'data/library/{key[7:]}.json', f'data/library/{key[7:]}.json.gz')):
+        raise ValueError('Invalid Library timeline coordinate.')
+    local = output / coordinate['path']
+    raw = local.read_bytes() if local.exists() or not previous_url else read_remote(previous_url, coordinate['path'])
+    if digest(raw) != key:
+        raise ValueError('Archived Library timeline failed verification.')
+    request = {'timeline': archive_json(coordinate, raw), 'before': latest, 'after': snapshot,
+               'observation': len(prior['entries'])}
+    result = subprocess.run([*NATIVE_ARCHIVE, 'append-timeline'],
+                            input=json.dumps(request, ensure_ascii=False).encode(), capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors='replace'))
+    return write_timeline_value(json.loads(result.stdout), output)
 
 
 def build_library(graph_path: Path, manifest_path: Path, output: Path, source_repo: Path | None = None, previous_url: str | None = None, *, previous_index: dict | None = None, rebuild_current: bool = False):
@@ -460,7 +500,11 @@ def build_library(graph_path: Path, manifest_path: Path, output: Path, source_re
     entry = {"digest": key, "path": f"data/library/{key[7:]}.json.gz", "truth_release_digest": release, "atlas_graph_digest": graph_hash, "source_commit": graph["source_snapshot"].get("source_commit"), "node_count": len(graph["nodes"]), "problem_count": len(problems), "quarantined_problems": quarantine_audit}
     index = validate_index({"schema_version": SCHEMA, "current_truth_release_digest": release,
                             "entries": [*entries, entry]})
-    index["timeline"] = write_timeline(chain(archived, [(entry, snapshot, data)]), output)
+    if prior and prior.get('timeline'):
+        index['timeline'] = append_timeline(prior, archived, snapshot, output, previous_url)
+    else:
+        # Bootstrap/legacy recovery is the only path that replays history.
+        index["timeline"] = write_timeline(chain(archived, [(entry, snapshot, data)]), output)
     write_bytes(output / entry["path"], data)
     # Rebuild old Wiki routes from immutable content; publish the new index only after all output succeeds.
     for coordinate in entries:

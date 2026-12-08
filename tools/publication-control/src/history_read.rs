@@ -51,6 +51,12 @@ fn response(status: u16, bytes: &[u8]) -> Result<Value, ReadError> {
 }
 pub fn fetch(base: &str, path: &str) -> Result<Value, String> {
     let url = target(base, path)?;
+    if path != "data/architecture-history.v1.json"
+        && let Some(root) = std::env::var_os("PAGES_ARCHIVE_CACHE")
+        && let Some(raw) = crate::archive_cache::read(std::path::Path::new(&root), path)?
+    {
+        return response(200, &raw).map_err(|_| "cached architecture body is invalid".into());
+    }
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())

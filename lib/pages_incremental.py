@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -48,7 +49,11 @@ def inputs(root=ROOT):
     root = Path(root)
     modules = build_modules(root)
     source, build = {}, {}
-    for name in tracked(root):
+    candidates = tracked(root)
+    native = subprocess.run(['cargo', 'run', '--quiet', '--locked', '--manifest-path',
+        str(ROOT / 'tools/publication-control/Cargo.toml'), '--bin', 'pages-archive-cache', '--',
+        'generation-paths'], input=json.dumps(candidates).encode(), capture_output=True, check=True)
+    for name in json.loads(native.stdout):
         path = Path(name)
         if name.startswith('site/'):
             source[path.relative_to('site').as_posix()] = sha(root / name)
@@ -151,6 +156,13 @@ def main(argv=None):
         reconcile.require_digest(args.digest)
         hit = restore(args.site, args.manifest, args.digest, args.previous_url)
         if not hit:
+            # Rust retains only hash-verified immutable objects across release
+            # or generator changes. Mutable indexes are fetched afresh later.
+            archive_cache = os.environ.get('PAGES_ARCHIVE_CACHE')
+            if archive_cache and args.site.exists():
+                subprocess.run(['cargo', 'run', '--quiet', '--locked', '--manifest-path',
+                    str(ROOT / 'tools/publication-control/Cargo.toml'), '--bin', 'pages-archive-cache',
+                    '--', 'retain', str(args.site), archive_cache], check=True)
             # Dedicated build output only: the original producer requires a fresh tree.
             shutil.rmtree(args.site, ignore_errors=True)
             shutil.rmtree(args.manifest.parent, ignore_errors=True)
