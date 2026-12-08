@@ -12,16 +12,20 @@ import {
 } from "../site/assets/architecture-core.mjs";
 
 const execFileAsync = promisify(execFile);
+let readerBinary;
 
 async function nativeRead(base, path) {
-  const manifest = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "publication-control/Cargo.toml",
-  );
+  readerBinary ??= (async () => {
+    const manifest = resolve(dirname(fileURLToPath(import.meta.url)), "publication-control/Cargo.toml");
+    const { stdout } = await execFileAsync("cargo", ["metadata", "--locked", "--no-deps",
+      "--format-version", "1", "--manifest-path", manifest]);
+    await execFileAsync("cargo", ["build", "--quiet", "--locked", "--manifest-path", manifest,
+      "--bin", "pages-history-read"], { timeout: 180000 });
+    return resolve(JSON.parse(stdout).target_directory, "debug/pages-history-read");
+  })();
   const { stdout } = await execFileAsync(
-    "cargo",
-    ["run", "--quiet", "--locked", "--manifest-path", manifest,
-      "--bin", "pages-history-read", "--", base.href, path],
+    await readerBinary,
+    [base.href, path],
     { timeout: 180000, maxBuffer: 32 * 1024 * 1024 },
   );
   return JSON.parse(stdout);

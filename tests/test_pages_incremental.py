@@ -188,6 +188,14 @@ class GeneratedReuseTests(unittest.TestCase):
                 path.write_text(original)
         self.assertFalse(incremental.restore(self.site, self.manifest, 'sha256:' + 'f' * 64, root=self.repo))
 
+    def test_monitoring_and_translation_runtime_changes_preserve_generated_cache(self):
+        for name in ('tools/publication-control/src/health.rs',
+                     'tools/publication-control/src/deployment.rs',
+                     'tools/translation-agent/prompts/translate.txt'):
+            self.write(name, 'updated runtime logic')
+        self.commit()
+        self.assertTrue(self.restore()[0])
+
     def test_generated_template_change_and_generated_path_collision_fall_back(self):
         self.write('site/version-status.html', 'new template')
         self.assertFalse(self.restore()[0])

@@ -2,6 +2,8 @@ import copy
 from http.client import IncompleteRead
 from io import BytesIO
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,6 +72,51 @@ class RemoteHistoryReadTests(unittest.TestCase):
 
 
 class LivingLibraryTests(unittest.TestCase):
+    def test_native_timeline_append_matches_full_replay_across_content_transitions(self):
+        base_problem = parse_problem(problem_source(), 'test-question.md')
+        snapshots = []
+        for i in range(7):
+            value = graph('abcdefa'[i])
+            if i >= 1:
+                value['nodes'][0]['human_title'] = 'Revised foundation'
+            if i >= 2:
+                value['nodes'].append({'id': 'B', 'title': 'New node', 'repo_path': 'B.lean'})
+            if i == 5:
+                value['nodes'] = []
+            problem = copy.deepcopy(base_problem)
+            if i >= 3:
+                problem['source_digest'] = 'sha256:' + 'f' * 64
+            if i >= 4:
+                problem['resolution'] = {'kind': 'proved', 'declaration_gid': 'A.result'}
+            snapshots.append(create_snapshot(value, 'sha256:' + str(i) * 64,
+                [] if i == 6 else [problem], {'A.lean': ('1' if i < 2 else '2') * 40}))
+        timeline = content_timeline([(None, snapshots[0], None)])
+        for i in range(1, len(snapshots)):
+            request = {'timeline': timeline, 'before': snapshots[i-1], 'after': snapshots[i], 'observation': i}
+            result = subprocess.run([*living_library.NATIVE_ARCHIVE, 'append-timeline'],
+                                    input=json.dumps(request).encode(), capture_output=True, check=True)
+            timeline = json.loads(result.stdout)
+            self.assertEqual(timeline, content_timeline([(None, s, None) for s in snapshots[:i+1]]))
+
+    def test_cross_release_archive_cache_avoids_network_but_rejects_tampered_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            site, cache = root / 'site', root / 'cache'
+            raw = living_library.compress(b'{"immutable":"original"}')
+            path = 'data/library/' + digest(raw)[7:] + '.json.gz'
+            living_library.write_bytes(site / path, raw)
+            living_library.write_bytes(site / 'data/library-history.v1.json', b'{"old":"index"}')
+            subprocess.run([*living_library.NATIVE_ARCHIVE, 'retain', str(site), str(cache)], check=True,
+                           capture_output=True)
+            self.assertFalse((site / path).exists())
+            self.assertTrue((site / 'data/library-history.v1.json').exists())
+            with patch.dict(os.environ, {'PAGES_ARCHIVE_CACHE': str(cache)}), \
+                 patch.object(living_library, 'urlopen', side_effect=AssertionError('unchanged archive downloaded')):
+                self.assertEqual(living_library.read_remote('https://www.trureturing.org/', path), raw)
+                (cache / path).write_bytes(b'corrupt')
+                with self.assertRaisesRegex(ValueError, 'verification'):
+                    living_library.read_remote('https://www.trureturing.org/', path)
+
     def test_problem_parser_preserves_numeric_looking_source_and_proposed_status(self):
         result = parse_problem(problem_source(), "test-question.md")
         self.assertEqual(result["arxiv_id"], "2405.02727")

@@ -200,6 +200,38 @@ renderer still verifies the original snapshot bytes, SHA-256, schema and release
 binding before preserving history. An exhausted read or invalid snapshot stops
 deployment; it never becomes an empty archive.
 
+Generated-site caches can seed the next release even when the release or
+generator fingerprint changes. The Rust `pages-archive-cache` helper moves only
+digest-addressed Architecture and Library objects out of the old tree before
+it is discarded. Every retained object and every subsequent cache read checks
+SHA-256; corrupt bytes stop the build. Mutable history indexes, receipts and
+source coordinates still come from the current public deployment. Old pages,
+layouts and manifests are not copied across releases. A missing object uses the
+normal bounded remote read; a warm cache downloads only new immutable objects.
+
+Library timeline append uses the already verified previous timeline and only
+the previous/current snapshot transition in Rust. It preserves earlier events
+and observation numbers, including absence, anchor and resolution changes.
+Bootstrap or explicit legacy history repair can still replay the archive.
+Historical snapshot hashes and release bindings remain checked before output.
+The Rust generation-input classifier also excludes the independent health,
+publication and translation runtime sources from the render fingerprint;
+renderer, archive, layout, package and schema changes still invalidate it.
+The PR reading preview restores the same existing generated-site cache and
+reuses input bytes only when they match a digest from the fresh public indexes
+and manifest. It downloads missing or changed inputs and retains its existing
+384 MiB network budget and complete browser assertions. This avoids downloading
+the unchanged history and Atlas details on every presentation review.
+
+When a presentation wake-up has no eligible release, Rust compares the prepared
+generation and source-file fingerprints with `data/pages-render-inputs.v1.json`,
+bound to the served deployment manifest. Identical inputs report
+`unchanged-render-inputs` and skip the deploy job before restoring the full
+generated cache or building/uploading a site. Changed inputs still refresh;
+an absent proof bootstraps it once through a normal refresh. Malformed or
+unavailable evidence fails rather than claiming no change. Explicit
+`rebuild_current=true` remains a forced recovery operation.
+
 The report consumer retries transient metadata-read disconnects, timeouts and
 GitHub 500/502/503/504 responses up to three total attempts, with one- and
 two-second delays. Authorization, missing-input, validation and malformed

@@ -4,12 +4,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 
 from lib import reconcile_releases as reconcile, vertical_smoke
+from lib.living_library import native_archive_binary
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = 'pages-build-cache.v1'
@@ -48,7 +50,10 @@ def inputs(root=ROOT):
     root = Path(root)
     modules = build_modules(root)
     source, build = {}, {}
-    for name in tracked(root):
+    candidates = tracked(root)
+    native = subprocess.run([native_archive_binary(), 'generation-paths'],
+        input=json.dumps(candidates).encode(), capture_output=True, check=True)
+    for name in json.loads(native.stdout):
         path = Path(name)
         if name.startswith('site/'):
             source[path.relative_to('site').as_posix()] = sha(root / name)
@@ -86,6 +91,10 @@ def seal(site, manifest, root=ROOT):
     build_key, source = inputs(root)
     deployment = reconcile.read_json((site / 'deployment-manifest.v1.json').read_bytes())
     reconcile.check_checkpoint(site, deployment['release_digest'])
+    result = subprocess.run([native_archive_binary(), 'input-proof'], input=json.dumps({
+        'inputs': {'build_key': build_key, 'source_files': source}, 'manifest': deployment}).encode(),
+        capture_output=True, check=True)
+    (site / 'data/pages-render-inputs.v1.json').write_bytes(result.stdout)
     data = {'schema': SCHEMA, 'build_key': build_key, 'release_digest': deployment['release_digest'],
             'source_files': source, 'files': inventory(site)}
     manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -134,7 +143,7 @@ def restore(site, manifest, digest, previous_url=None, root=ROOT):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['key', 'seal', 'restore'])
+    parser.add_argument('command', choices=['key', 'seal', 'restore', 'refresh-needed'])
     parser.add_argument('--site', type=Path, default=Path('_site'))
     parser.add_argument('--manifest', type=Path, default=Path('_pages_cache/manifest.json'))
     parser.add_argument('--digest')
@@ -144,6 +153,15 @@ def main(argv=None):
     if args.command == 'key':
         key, _ = inputs()
         output = f'build_key={key}\n'
+    elif args.command == 'refresh-needed':
+        key, source = inputs()
+        result = subprocess.run([native_archive_binary(), 'refresh-needed'], input=json.dumps(
+            {'build_key': key, 'source_files': source}).encode(), capture_output=True, check=True)
+        decision = json.loads(result.stdout)
+        print(json.dumps(decision))
+        output = f"refresh-needed={str(decision['refresh_needed']).lower()}\n"
+        if not decision['refresh_needed']:
+            output += 'should_build=false\n'
     elif args.command == 'seal':
         data = seal(args.site, args.manifest)
         output = f"sealed_files={len(data['files'])}\n"
@@ -151,6 +169,11 @@ def main(argv=None):
         reconcile.require_digest(args.digest)
         hit = restore(args.site, args.manifest, args.digest, args.previous_url)
         if not hit:
+            # Rust retains only hash-verified immutable objects across release
+            # or generator changes. Mutable indexes are fetched afresh later.
+            archive_cache = os.environ.get('PAGES_ARCHIVE_CACHE')
+            if archive_cache and args.site.exists():
+                subprocess.run([native_archive_binary(), 'retain', str(args.site), archive_cache], check=True)
             # Dedicated build output only: the original producer requires a fresh tree.
             shutil.rmtree(args.site, ignore_errors=True)
             shutil.rmtree(args.manifest.parent, ignore_errors=True)

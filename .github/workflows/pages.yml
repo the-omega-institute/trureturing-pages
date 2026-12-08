@@ -143,6 +143,11 @@ jobs:
             if [[ "$(jq -r '.refresh_current' <<< "$decision")" == 'false' ]]; then
               exit 0
             fi
+            refresh="$(python -m lib.pages_incremental refresh-needed --github-output "$GITHUB_OUTPUT")"
+            printf '%s\n' "$refresh" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$refresh" == *'refresh-needed=false'* ]]; then
+              exit 0
+            fi
             requested+=(--rebuild-current)
           elif [[ "$RECONCILE" != 'true' ]]; then
             if [[ "$REQUESTED_DIGEST" == 'mock' ]]; then
@@ -200,6 +205,7 @@ jobs:
       TOPOLOGY_VERSION: 0.2.0-alpha.1
       TOPOLOGY_PRODUCER_COMMIT: dbd407d52806b4a87bb3c129f810a10d438a2b53
       TRUTH_REPOSITORY: the-omega-institute/trureturing
+      PAGES_ARCHIVE_CACHE: _pages_archive_cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -235,7 +241,9 @@ jobs:
             _site
             _pages_cache
           key: pages-generated-v1-${{ needs.prepare.outputs.release_digest }}-${{ needs.prepare.outputs.build_key }}-${{ github.sha }}
-          restore-keys: pages-generated-v1-${{ needs.prepare.outputs.release_digest }}-${{ needs.prepare.outputs.build_key }}-
+          restore-keys: |
+            pages-generated-v1-${{ needs.prepare.outputs.release_digest }}-${{ needs.prepare.outputs.build_key }}-
+            pages-generated-v1-
 
       - name: Verify cached content and overlay changed presentation files
         id: checkpoint

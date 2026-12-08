@@ -4,15 +4,17 @@ import gzip
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
+import subprocess
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from lib.living_library import validate_index, archive_json, render_research
+from lib.living_library import validate_index, archive_json, render_research, native_archive_binary
 from lib.knowledge_pages import render_knowledge_site
 from lib.vertical_smoke import MAX_FILE_BYTES
 # The repository alias redirects to HTTP and a separate, older cache view.
@@ -56,11 +58,21 @@ def build(output):
     from lib.visualize import mount_visualize
     mount_visualize(output)
     total=0
+    reused=0
     def acquire(path,expected=None):
-        nonlocal total
+        nonlocal total,reused
         if path.startswith('/') or '..' in path.split('/') or ':' in path:
             raise ValueError('Unsafe preview artifact path')
-        raw,transferred=download(path)
+        raw=None
+        cache=os.environ.get('PAGES_PREVIEW_CACHE')
+        if expected and cache:
+            result=subprocess.run([native_archive_binary(),'read-bound',cache,path,expected],capture_output=True)
+            if result.returncode==0:
+                raw=result.stdout;reused+=1
+            elif result.returncode!=3:
+                raise ValueError(result.stderr.decode(errors='replace'))
+        if raw is None:raw,transferred=download(path)
+        else:transferred=0
         total+=transferred
         if total>384*1024*1024:raise ValueError('Preview input budget exceeded: '+path)
         if expected and 'sha256:'+sha256(raw).hexdigest()!=expected:raise ValueError('Artifact digest mismatch: '+path)
@@ -123,7 +135,8 @@ def build(output):
         'atlas_graph_digest':current['atlas_graph_digest'],'source_commit':current['source_commit'],
         'snapshot_count':len(snapshots),'architecture_count':len(architecture['entries']),
         'library_preview_paths':[entry['path'] for entry in preview_entries],
-        'problem_count':len(snapshots[-1]['problems']),'network_bytes':total,'deployment':False}
+        'problem_count':len(snapshots[-1]['problems']),'network_bytes':total,
+        'reused_verified_objects':reused,'deployment':False}
     (output/'preview-inputs.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
 

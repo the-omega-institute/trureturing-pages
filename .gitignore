@@ -11,3 +11,4 @@ artifacts/
 __pycache__/
 
 /tools/publication-control/target/
+/_pages_archive_cache/
