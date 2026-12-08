@@ -43,7 +43,21 @@ pub fn logical_path(path: &str) -> bool {
             && parts[2] == "relations.v1.json"
 }
 pub fn candidate(path: &str, bytes: u64) -> bool {
-    bytes >= THRESHOLD && logical_path(path) && archive_cache::coordinate(path).is_err()
+    bytes >= THRESHOLD
+        && logical_path(path)
+        && archive_cache::coordinate(path).is_err()
+        && !matches!(
+            path,
+            "data/library-history.v1.json"
+                | "data/architecture-history.v1.json"
+                | "data/ingestion-receipts.v1.json"
+                | "data/version-status.v1.json"
+                | "data/pipeline-health.v1.json"
+                | "data/pages-render-inputs.v1.json"
+                | "data/pages-atlas-manifest.v1.json"
+                | "data/atlas-startup.v1.json"
+                | "data/verified-truth-release.v1.json"
+        )
 }
 pub fn frozen(path: &str) -> Option<&str> {
     let parts = path.split('/').collect::<Vec<_>>();
@@ -288,6 +302,17 @@ mod tests {
         );
         assert!(candidate("data/truth-graph.v1.json", THRESHOLD));
         assert!(!candidate("api/v1/index.json", THRESHOLD));
+        for path in [
+            "data/library-history.v1.json",
+            "data/ingestion-receipts.v1.json",
+            "data/version-status.v1.json",
+            "data/pages-render-inputs.v1.json",
+        ] {
+            assert!(
+                !candidate(path, DECODED_CAP),
+                "publication metadata must stay directly readable"
+            );
+        }
         assert!(!candidate("../data/source.json", THRESHOLD));
     }
     #[test]
