@@ -39,19 +39,20 @@ impl Api {
                     .body(body.to_string());
             }
             let response = request.send();
-            let transient = response
-                .as_ref()
-                .map(|r| matches!(r.status().as_u16(), 429 | 500 | 502 | 503 | 504))
-                .unwrap_or(true);
             // Never retry a deployment write after an ambiguous response.
-            if method == Method::GET && transient && attempt < 2 {
+            if deployment::retryable_read(
+                method.as_str(),
+                path,
+                response.as_ref().ok().map(|r| r.status().as_u16()),
+            ) && attempt < 2
+            {
                 std::thread::sleep(Duration::from_secs(attempt + 1));
                 continue;
             }
             let response = response.map_err(|_| "GitHub deployment request failed")?;
             if !response.status().is_success() {
                 return Err(format!(
-                    "GitHub deployment HTTP {}",
+                    "GitHub deployment {method} {path} HTTP {}",
                     response.status().as_u16()
                 ));
             }
@@ -181,9 +182,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err(error.into());
             }
         }
-        if started.elapsed() >= Duration::from_secs(600) {
+        if started.elapsed() >= Duration::from_secs(deployment::PUBLICATION_TIMEOUT_SECONDS) {
             let _ = api.call(Method::POST, &format!("{path}/cancel"), None);
-            return Err("Pages deployment exceeded ten-minute publication bound".into());
+            return Err("Pages deployment exceeded 25-minute publication bound".into());
         }
         std::thread::sleep(Duration::from_secs(5));
     }

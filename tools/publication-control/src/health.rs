@@ -476,7 +476,13 @@ pub fn publication_transition(
         .min()
         .ok_or("no eligible pending release for observed gap")?;
     let progress_start = date(&deployment["deployed_at"])?.max(oldest);
-    if !recent(&json!(progress_start.to_rfc3339()), now, 5400)? {
+    let active_minutes = crate::deployment::DEPLOY_JOB_MINUTES + 30;
+    let progress_minutes = active_minutes + 15;
+    if !recent(
+        &json!(progress_start.to_rfc3339()),
+        now,
+        progress_minutes * 60,
+    )? {
         return Ok(stopped());
     }
     let id = workflow_id(reader, PAGES, "pages.yml")?;
@@ -523,7 +529,7 @@ pub fn publication_transition(
             return Err("active admission identity missing".into());
         }
         let active_start = &admissions[0]["started_at"];
-        if !recent(active_start, now, 4800)? {
+        if !recent(active_start, now, active_minutes * 60)? {
             return Ok(stopped());
         }
         if rows.iter().any(|j| {
@@ -537,7 +543,11 @@ pub fn publication_transition(
         for (stage, minutes, dependencies) in [
             ("admission", 10, &[][..]),
             ("prepare", 10, &["admission"][..]),
-            ("deploy", 50, &["admission", "prepare"][..]),
+            (
+                "deploy",
+                crate::deployment::DEPLOY_JOB_MINUTES,
+                &["admission", "prepare"][..],
+            ),
         ] {
             let selected: Vec<_> = rows.iter().filter(|j| j["name"] == stage).collect();
             if selected.len() != 1 {
@@ -576,11 +586,11 @@ pub fn publication_transition(
                 return Ok(stopped());
             }
             let deadline = date(&job["started_at"])? + Duration::minutes(minutes);
-            let progress_deadline = progress_start + Duration::minutes(90);
+            let progress_deadline = progress_start + Duration::minutes(progress_minutes);
             return Ok(
                 json!({"recovering":true,"reason":"verified-publication-in-progress","run_id":run_id,
                 "run_attempt":attempt,"stage":stage,"started_at":job["started_at"],
-                "expires_at":deadline.min(progress_deadline).min(date(active_start)?+Duration::minutes(80)).to_rfc3339(),
+                "expires_at":deadline.min(progress_deadline).min(date(active_start)?+Duration::minutes(active_minutes)).to_rfc3339(),
                 "url":format!("https://github.com/{PAGES}/actions/runs/{run_id}")}),
             );
         }
@@ -833,7 +843,20 @@ mod tests {
         assert_eq!(report["publication_transition"]["run_attempt"], 2);
         assert_eq!(
             report["publication_transition"]["expires_at"],
-            "2026-12-02T15:30:00+00:00"
+            "2026-12-02T15:55:00+00:00"
+        );
+    }
+    #[test]
+    fn measured_long_publications_keep_the_workflow_deadline_and_still_expire() {
+        let within: DateTime<Utc> = "2026-12-02T15:35:00Z".parse().unwrap();
+        assert_eq!(
+            publication_transition(&mut active(), &gap(), &deployed(), within).unwrap()["recovering"],
+            true
+        );
+        let expired: DateTime<Utc> = "2026-12-02T15:56:00Z".parse().unwrap();
+        assert_eq!(
+            publication_transition(&mut active(), &gap(), &deployed(), expired).unwrap()["recovering"],
+            false
         );
     }
     #[test]
@@ -855,7 +878,10 @@ mod tests {
                 }
                 "failed-job" => reader.jobs["jobs"][2]["conclusion"] = json!("failure"),
                 "overdue-stage" => {
-                    reader.jobs["jobs"][2]["started_at"] = json!("2026-12-02T14:00:00Z")
+                    reader.jobs["jobs"][2]["started_at"] = json!(
+                        (now() - Duration::minutes(crate::deployment::DEPLOY_JOB_MINUTES + 1))
+                            .to_rfc3339()
+                    )
                 }
                 "overdue-run" => {
                     reader.jobs["jobs"][0]["started_at"] = json!("2026-12-02T13:00:00Z")
@@ -872,9 +898,10 @@ mod tests {
     #[test]
     fn old_deployments_stale_or_invalid_observations_and_foreign_jobs_never_defer_alerts() {
         let mut old = deployed();
-        old["deployed_at"] = json!("2026-12-02T13:00:00Z");
+        let stale_start = now() - Duration::minutes(crate::deployment::DEPLOY_JOB_MINUTES + 46);
+        old["deployed_at"] = json!((stale_start - Duration::minutes(1)).to_rfc3339());
         let mut stale_gap = gap();
-        stale_gap["releases"][1]["published_at"] = json!("2026-12-02T13:01:00Z");
+        stale_gap["releases"][1]["published_at"] = json!(stale_start.to_rfc3339());
         assert_eq!(
             publication_transition(&mut active(), &stale_gap, &old, now()).unwrap()["recovering"],
             false
