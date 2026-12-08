@@ -1,0 +1,332 @@
+//! Original public JSON bytes travel as immutable gzip objects.
+use crate::archive_cache;
+use flate2::{Compression, GzBuilder, read::GzDecoder};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
+
+pub const MAP_PATH: &str = "data/pages-public-inputs.v1.json";
+pub const DECODED_CAP: u64 = 512 * 1024 * 1024;
+const THRESHOLD: u64 = 1024 * 1024;
+pub const SCHEMA: &str = "pages-public-inputs.v1";
+pub fn digest(raw: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(raw))
+}
+fn hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+pub fn logical_path(path: &str) -> bool {
+    let parts = path.split('/').collect::<Vec<_>>();
+    if parts
+        .iter()
+        .any(|s| s.is_empty() || *s == "." || *s == "..")
+        || !path
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'.' | b'-' | b'_'))
+        || !path.ends_with(".json")
+    {
+        return false;
+    }
+    path.starts_with("data/") && !matches!(path, MAP_PATH | crate::archive_store::MAP_PATH)
+        || parts.len() == 3
+            && parts[0] == "release"
+            && hex(parts[1])
+            && parts[2] == "relations.v1.json"
+}
+pub fn candidate(path: &str, bytes: u64) -> bool {
+    bytes >= THRESHOLD && logical_path(path) && archive_cache::coordinate(path).is_err()
+}
+pub fn frozen(path: &str) -> Option<&str> {
+    let parts = path.split('/').collect::<Vec<_>>();
+    (parts.len() == 5
+        && parts[0] == "release"
+        && hex(parts[1])
+        && parts[2] == "node"
+        && hex(parts[3])
+        && parts[4] == "index.html")
+        .then(|| parts[1])
+}
+pub fn verify_route(site: &Path, path: &str) -> Result<(), String> {
+    let release = frozen(path).ok_or("invalid frozen concept path")?;
+    let history: Value = serde_json::from_slice(
+        &fs::read(site.join("data/library-history.v1.json")).map_err(|e| e.to_string())?,
+    )
+    .map_err(|_| "invalid concept history")?;
+    if history["schema_version"] != "pages-library-history.v1"
+        || !history["entries"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["truth_release_digest"].as_str() == Some(format!("sha256:{release}").as_str())
+            })
+        })
+    {
+        return Err("frozen concept has no original Library release".into());
+    }
+    let fallback = fs::read_to_string(site.join("404.html")).map_err(|e| e.to_string())?;
+    if !fallback.contains("archivedRoute")
+        || !fallback.contains("library-version.html")
+        || !site.join("library-version.html").is_file()
+        || !site.join("assets/library-version.js").is_file()
+    {
+        return Err("verified historical concept reader is unavailable".into());
+    }
+    Ok(())
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Payload {
+    pub digest: String,
+    pub bytes: u64,
+    pub artifact: String,
+}
+impl Payload {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.digest.strip_prefix("sha256:").is_some_and(hex)
+            || self.bytes == 0
+            || self.bytes > DECODED_CAP
+            || !self.artifact.starts_with("data/public-inputs/")
+            || !self.artifact.ends_with(".json.gz")
+        {
+            return Err("invalid compressed public input".into());
+        }
+        archive_cache::coordinate(&self.artifact)?;
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Inputs {
+    pub schema_version: String,
+    pub objects: BTreeMap<String, Payload>,
+}
+impl Inputs {
+    pub fn empty() -> Self {
+        Self {
+            schema_version: SCHEMA.into(),
+            objects: BTreeMap::new(),
+        }
+    }
+    pub fn decode(raw: &[u8]) -> Result<Self, String> {
+        if raw.len() > 4 * 1024 * 1024 {
+            return Err("public input map exceeds bound".into());
+        }
+        let value: Self = serde_json::from_slice(raw).map_err(|_| "invalid public input JSON")?;
+        value.validate()?;
+        Ok(value)
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA || self.objects.len() > 10000 {
+            return Err("invalid public input map".into());
+        }
+        for (path, item) in &self.objects {
+            if !logical_path(path) {
+                return Err("foreign public input path".into());
+            }
+            item.validate()?;
+        }
+        Ok(())
+    }
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let mut raw = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        raw.push(b'\n');
+        if raw.len() > 4 * 1024 * 1024 {
+            return Err("public input map exceeds bound".into());
+        }
+        Ok(raw)
+    }
+}
+pub fn decode_payload(raw: &[u8], item: &Payload) -> Result<Vec<u8>, String> {
+    item.validate()?;
+    if format!("sha256:{}", archive_cache::coordinate(&item.artifact)?) != digest(raw) {
+        return Err("compressed public input digest mismatch".into());
+    }
+    let mut decoded = vec![];
+    GzDecoder::new(raw)
+        .take(item.bytes + 1)
+        .read_to_end(&mut decoded)
+        .map_err(|_| "invalid public input gzip")?;
+    if decoded.len() as u64 != item.bytes || digest(&decoded) != item.digest {
+        return Err("original public input bytes failed verification".into());
+    }
+    Ok(decoded)
+}
+pub fn prepare(
+    site: &Path,
+    inventory: &[(String, u64)],
+    catalog: &BTreeMap<String, Payload>,
+) -> Result<(Inputs, BTreeMap<String, Payload>, usize), String> {
+    let mut result = Inputs::empty();
+    let mut catalog = catalog.clone();
+    let mut compressed = 0;
+    for (path, bytes) in inventory {
+        if !candidate(path, *bytes) {
+            continue;
+        }
+        if *bytes > DECODED_CAP {
+            return Err(format!("public JSON exceeds consumer bound: {path}"));
+        }
+        let raw = fs::read(site.join(path)).map_err(|e| e.to_string())?;
+        if raw.len() as u64 != *bytes {
+            return Err("public input changed while reading".into());
+        }
+        let original = digest(&raw);
+        let payload = if let Some(item) = catalog.get(&original) {
+            item.validate()?;
+            if item.bytes != *bytes {
+                return Err("conflicting original public input".into());
+            }
+            item.clone()
+        } else {
+            let mut gzip = GzBuilder::new()
+                .mtime(0)
+                .write(Vec::new(), Compression::fast());
+            gzip.write_all(&raw).map_err(|e| e.to_string())?;
+            let encoded = gzip.finish().map_err(|e| e.to_string())?;
+            if encoded.len() > 100_000_000 {
+                return Err("compressed input exceeds Git object bound".into());
+            }
+            let artifact = format!("data/public-inputs/{}.json.gz", &digest(&encoded)[7..]);
+            let target = site.join(&artifact);
+            fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::write(target, &encoded).map_err(|e| e.to_string())?;
+            let item = Payload {
+                digest: original.clone(),
+                bytes: *bytes,
+                artifact,
+            };
+            catalog.insert(original, item.clone());
+            compressed += 1;
+            item
+        };
+        result.objects.insert(path.clone(), payload);
+    }
+    Ok((result, catalog, compressed))
+}
+pub fn inject_html(raw: &[u8], path: &str) -> Result<Vec<u8>, String> {
+    let text = std::str::from_utf8(raw).map_err(|_| "invalid public HTML")?;
+    let at = text
+        .find("<head")
+        .and_then(|start| text[start..].find('>').map(|n| start + n + 1))
+        .ok_or("public HTML head missing")?;
+    let prefix = "../".repeat(path.bytes().filter(|c| *c == b'/').count());
+    let tag = format!(
+        "<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>"
+    );
+    Ok(format!("{}{}{}", &text[..at], tag, &text[at..]).into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Temp(std::path::PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "pages-input-test-{}-{}-{}",
+                std::process::id(),
+                chrono::Utc::now().timestamp_nanos_opt().unwrap(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn file(&self, path: &str, raw: &[u8]) {
+            let path = self.0.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, raw).unwrap();
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn repeated_graph_aliases_compress_once_and_later_runs_reuse_the_published_encoding() {
+        let site = Temp::new();
+        let raw = [
+            b"{\"source\":\"".as_slice(),
+            &vec![b'x'; THRESHOLD as usize],
+            b"\"}\n",
+        ]
+        .concat();
+        let paths = ["data/truth-graph.v1.json", "data/pages-atlas-view.v1.json"];
+        for path in paths {
+            site.file(path, &raw);
+        }
+        let inventory = paths.map(|path| (path.into(), raw.len() as u64));
+        let (map, catalog, created) = prepare(&site.0, &inventory, &BTreeMap::new()).unwrap();
+        assert_eq!(created, 1);
+        assert_eq!(map.objects[paths[0]], map.objects[paths[1]]);
+        let item = &map.objects[paths[0]];
+        let encoded = fs::read(site.0.join(&item.artifact)).unwrap();
+        assert_eq!(decode_payload(&encoded, item).unwrap(), raw);
+        assert!(decode_payload(b"corrupt", item).is_err());
+        let mut bad = item.clone();
+        bad.digest = format!("sha256:{}", "f".repeat(64));
+        assert!(decode_payload(&encoded, &bad).is_err());
+        let fresh = Temp::new();
+        for path in paths {
+            fresh.file(path, &raw);
+        }
+        let (again, _, created) = prepare(&fresh.0, &inventory, &catalog).unwrap();
+        assert_eq!(created, 0);
+        assert_eq!(again.objects, map.objects);
+        assert!(
+            !fresh.0.join(&item.artifact).exists(),
+            "published bytes must not be downloaded or recompressed"
+        );
+        assert!(candidate("data/truth-graph.v1.json", THRESHOLD));
+        assert!(!candidate("api/v1/index.json", THRESHOLD));
+        assert!(!candidate("../data/source.json", THRESHOLD));
+    }
+    #[test]
+    fn historical_route_omission_requires_the_existing_verified_reader_and_original_release() {
+        let site = Temp::new();
+        let path = format!(
+            "release/{}/node/{}/index.html",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        assert!(verify_route(&site.0, &path).is_err());
+        site.file("data/library-history.v1.json",serde_json::to_vec(&serde_json::json!({
+            "schema_version":"pages-library-history.v1","entries":[{"truth_release_digest":format!("sha256:{}","a".repeat(64))}]
+        })).unwrap().as_slice());
+        site.file(
+            "404.html",
+            b"<head>archivedRoute library-version.html</head>",
+        );
+        site.file("library-version.html", b"<head>reader</head>");
+        site.file("assets/library-version.js", b"reader");
+        verify_route(&site.0, &path).unwrap();
+        assert!(verify_route(&site.0, &path.replace(&"a".repeat(64), &"c".repeat(64))).is_err());
+        assert!(frozen("release/not-a-hash/node/example/index.html").is_none());
+    }
+    #[test]
+    fn routing_rejects_foreign_paths_and_html_transport_does_not_change_the_source() {
+        let raw = b"<!doctype html><html><head><title>Original</title></head></html>";
+        let staged =
+            String::from_utf8(inject_html(raw, "knowledge/node/id/index.html").unwrap()).unwrap();
+        assert!(staged.contains("../../../assets/public-input-fetch.js"));
+        assert!(staged.ends_with("<title>Original</title></head></html>"));
+        for path in [
+            "https://foreign/data/a.json",
+            "data/../private.json",
+            "data/a.json?token=x",
+            "data/a\\b.json",
+        ] {
+            assert!(!logical_path(path), "{path}");
+        }
+        assert!(Inputs::decode(br#"{"schema_version":"foreign","objects":{}}"#).is_err());
+    }
+}

@@ -445,6 +445,31 @@ use the existing repository token; no new credential or upstream output is
 required. Bootstrap and normal publication should run sequentially; a stale
 concurrent writer fails closed rather than overwriting the archive reference.
 
+The size gate also measured 3,316,170,875 bytes outside Library/Architecture
+history in the December production cache. This included three identical
+270,493,527-byte graph files, 339,596,405 bytes of Lean evidence, and 566,499,790
+bytes of current frozen Wiki output. Moving history alone was insufficient.
+
+The same Rust publisher now includes existing content-addressed startup and
+Spaces objects. Large JSON under `data/`, and release relation indexes, retain
+their original bytes in the complete checkpoint. Their immutable gzip objects
+are deduplicated by original SHA-256 and published to `data/public-inputs/` in the
+archive reference. A durable catalog reuses the previous encoding without
+downloading or recompressing it. The public `data/pages-public-inputs.v1.json`
+maps logical paths to original digests, expanded sizes and immutable gzip
+coordinates. Browser and native transport adapters verify compressed and
+original digests and expansion bounds before returning the original bytes to
+the existing consumers. Public `/api/v1/` resources remain in the Pages artifact.
+
+Current static concept pages remain served directly. Frozen per-node duplicates
+use the existing 404 route to the verified Library version reader; staging
+requires their original release in Library history and the reader to be present.
+The complete cache keeps those original rendered files. The public staging copy
+loads the transport adapter before page scripts, without altering cached HTML.
+PR reading previews exercise the same gzip adapter locally while retaining all
+original inputs. The manual bootstrap workflow accepts `measure_only=true` on a
+candidate branch; archive publication itself still requires reviewed `dev`.
+
 Metadata planning and status observations share an immutable ancestry cache,
 persisted between workflow runs and passed from preparation to deployment.
 Only comparisons of two full commit SHAs are reused; dev HEAD, release listings,

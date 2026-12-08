@@ -43,7 +43,7 @@ class ReadingPreviewTransportTests(unittest.TestCase):
         transport = gzip.compress(artifact)
         with patch.object(preview, 'urlopen', return_value=Response(transport, 'gzip')) as request, \
              patch.object(preview, 'MAX_TRANSFER_BYTES', 1024):
-            raw, transferred = preview.download('data/pages-atlas-view.v1.json')
+            raw, transferred = preview.download('data/pages-atlas-manifest.v1.json')
         self.assertEqual(raw, artifact)
         self.assertEqual(sha256(raw).hexdigest(), sha256(artifact).hexdigest())
         self.assertEqual(transferred, len(transport))

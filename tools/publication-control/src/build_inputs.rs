@@ -28,6 +28,7 @@ pub fn generation_paths(input: &Value) -> Result<Value, String> {
                     | "tools/publication-control/src/archive_store.rs"
                     | "tools/publication-control/src/archive_store_main.rs"
                     | "tools/publication-control/src/archive_git.rs"
+                    | "tools/publication-control/src/public_inputs.rs"
             );
         if !runtime {
             paths.push(value.clone());
