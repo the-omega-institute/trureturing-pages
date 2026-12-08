@@ -1,5 +1,5 @@
 import { createPublicModel } from './atlas-public-core.mjs?v=lean-admission-v2';
-import { analyzeArchitecture, mathematicalArchitecture } from './architecture-core.mjs?v=lean-admission-v2';
+import { analyzeArchitecture, mathematicalArchitecture } from './architecture-core.mjs?v=archive-storage-v1';
 import { theoryModel, theoryLayout } from './atlas-theory-core.mjs?v=spatial-v1';
 self.onmessage = ({data}) => {
   try {

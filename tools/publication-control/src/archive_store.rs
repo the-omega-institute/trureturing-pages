@@ -1,0 +1,825 @@
+//! Append immutable history to an isolated Git reference; keep Pages below 1 GB.
+use crate::{
+    archive_cache,
+    deployment::REPOSITORY,
+    observation_read::{ReadError, attempts},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::{Method, blocking::Client};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use std::{cell::Cell, collections::BTreeMap, fs, io::Read, path::Path, time::Duration};
+
+pub const MAP_PATH: &str = "data/pages-archive-locations.v1.json";
+const INDEX_PATH: &str = "archive-index.v1.json";
+const ARCHIVE_REF: &str = "notes/pages-archives";
+const SCHEMA: &str = "pages-archive-locations.v1";
+const PUBLIC_CAP: u64 = 1_000_000_000;
+const OBJECT_CAP: u64 = 100_000_000;
+const MAP_CAP: u64 = 4 * 1024 * 1024;
+const BATCH_CAP: u64 = 256 * 1024 * 1024;
+
+fn hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+pub fn git_blob(raw: &[u8]) -> String {
+    let mut hash = Sha1::new();
+    hash.update(format!("blob {}\0", raw.len()).as_bytes());
+    hash.update(raw);
+    format!("{:x}", hash.finalize())
+}
+fn verify(path: &str, raw: &[u8]) -> Result<(), String> {
+    if raw.len() as u64 > OBJECT_CAP
+        || format!("{:x}", Sha256::digest(raw)) != archive_cache::coordinate(path)?
+    {
+        return Err("immutable archive bytes failed verification".into());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Location {
+    pub commit: String,
+    pub blob: String,
+    pub digest: String,
+    pub bytes: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Locations {
+    pub schema_version: String,
+    pub repository: String,
+    pub objects: BTreeMap<String, Location>,
+}
+impl Locations {
+    fn empty() -> Self {
+        Self {
+            schema_version: SCHEMA.into(),
+            repository: REPOSITORY.into(),
+            objects: BTreeMap::new(),
+        }
+    }
+    fn validate(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA
+            || self.repository != REPOSITORY
+            || self.objects.len() > 10000
+        {
+            return Err("invalid Pages archive locations".into());
+        }
+        for (path, item) in &self.objects {
+            if item.digest != format!("sha256:{}", archive_cache::coordinate(path)?)
+                || !hex(&item.commit, 40)
+                || !hex(&item.blob, 40)
+                || item.bytes == 0
+                || item.bytes > OBJECT_CAP
+            {
+                return Err("invalid archive location binding".into());
+            }
+        }
+        Ok(())
+    }
+    fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let mut raw = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        raw.push(b'\n');
+        if raw.len() as u64 > MAP_CAP {
+            return Err("archive locations exceed bound".into());
+        }
+        Ok(raw)
+    }
+}
+fn decode_locations(raw: &[u8]) -> Result<Locations, String> {
+    if raw.len() as u64 > MAP_CAP {
+        return Err("archive locations exceed bound".into());
+    }
+    let value: Locations =
+        serde_json::from_slice(raw).map_err(|_| "invalid archive locations JSON")?;
+    value.validate()?;
+    Ok(value)
+}
+fn raw_url(commit: &str, path: &str) -> Result<String, String> {
+    if !hex(commit, 40) || (path != INDEX_PATH && archive_cache::coordinate(path).is_err()) {
+        return Err("foreign archive object coordinate".into());
+    }
+    Ok(format!(
+        "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{path}"
+    ))
+}
+fn public_client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("trureturing-pages-archive/1.0")
+        .build()
+        .map_err(|e| e.to_string())
+}
+fn read_url(
+    client: &Client,
+    url: &str,
+    cap: u64,
+    optional: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    read_url_metered(client, url, cap, optional, &Cell::new(0))
+}
+fn read_url_metered(
+    client: &Client,
+    url: &str,
+    cap: u64,
+    optional: bool,
+    transferred: &Cell<u64>,
+) -> Result<Option<Vec<u8>>, String> {
+    attempts(
+        || {
+            let response = client
+                .get(url)
+                .header("Accept-Encoding", "identity")
+                .header("Cache-Control", "no-cache")
+                .send()
+                .map_err(|_| ReadError::Transient("archive request failed".into()))?;
+            let status = response.status().as_u16();
+            if optional && status == 404 {
+                return Ok(None);
+            }
+            if matches!(status, 429 | 500 | 502 | 503 | 504) {
+                return Err(ReadError::Transient(format!("archive HTTP {status}")));
+            }
+            if status != 200 {
+                return Err(ReadError::Permanent(format!("archive HTTP {status}")));
+            }
+            let mut raw = vec![];
+            let result = response.take(cap + 1).read_to_end(&mut raw);
+            transferred.set(transferred.get().saturating_add(raw.len() as u64));
+            result.map_err(|_| ReadError::Transient("interrupted archive body".into()))?;
+            if raw.len() as u64 > cap {
+                return Err(ReadError::Permanent("archive exceeds byte bound".into()));
+            }
+            Ok(Some(raw))
+        },
+        std::thread::sleep,
+    )
+}
+pub fn fetch_public(base: &str, path: &str) -> Result<Vec<u8>, String> {
+    fetch_metered(base, path).map(|(raw, _)| raw)
+}
+pub fn fetch_report(base: &str, path: &str) -> Result<Value, String> {
+    let (raw, network_bytes) = fetch_metered(base, path)?;
+    Ok(json!({"payload_base64":STANDARD.encode(raw),"network_bytes":network_bytes}))
+}
+fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
+    archive_cache::coordinate(path)?;
+    let base = reqwest::Url::parse(base).map_err(|_| "invalid archive base")?;
+    if base.as_str() != "https://www.trureturing.org/" {
+        return Err("foreign archive source".into());
+    }
+    let client = public_client()?;
+    let transferred = Cell::new(0);
+    let cap = if path.starts_with("data/architecture/") {
+        16 * 1024 * 1024
+    } else {
+        OBJECT_CAP
+    };
+    let mut map_url = base.join(MAP_PATH).map_err(|e| e.to_string())?;
+    map_url.query_pairs_mut().append_pair(
+        "observation",
+        &chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or_default()
+            .to_string(),
+    );
+    let map = read_url_metered(&client, map_url.as_str(), MAP_CAP, true, &transferred)?
+        .map(|raw| decode_locations(&raw))
+        .transpose()?;
+    let raw = if let Some(map) = map.filter(|map| !map.objects.is_empty()) {
+        let item = map
+            .objects
+            .get(path)
+            .ok_or("published archive location missing")?;
+        if item.bytes > cap {
+            return Err("archive object exceeds consumer byte bound".into());
+        }
+        let raw = read_url_metered(
+            &client,
+            &raw_url(&item.commit, path)?,
+            cap,
+            false,
+            &transferred,
+        )?
+        .ok_or("archive object missing")?;
+        if raw.len() as u64 != item.bytes || git_blob(&raw) != item.blob {
+            return Err("archive Git object failed verification".into());
+        }
+        raw
+    } else {
+        read_url_metered(
+            &client,
+            base.join(path).map_err(|e| e.to_string())?.as_str(),
+            cap,
+            false,
+            &transferred,
+        )?
+        .ok_or("archive object missing")?
+    };
+    verify(path, &raw)?;
+    Ok((raw, transferred.get()))
+}
+
+#[derive(Clone, Debug)]
+struct Object {
+    path: String,
+    blob: String,
+    bytes: u64,
+}
+fn walk(root: &Path) -> Result<Vec<(String, u64)>, String> {
+    fn visit(root: &Path, at: &Path, out: &mut Vec<(String, u64)>) -> Result<(), String> {
+        let metadata = fs::symlink_metadata(at).map_err(|e| e.to_string())?;
+        if metadata.file_type().is_symlink() {
+            return Err("Pages files cannot follow symlinks".into());
+        }
+        if metadata.is_dir() {
+            for child in fs::read_dir(at).map_err(|e| e.to_string())? {
+                visit(root, &child.map_err(|e| e.to_string())?.path(), out)?;
+            }
+        } else if metadata.is_file() {
+            let path = at
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_str()
+                .ok_or("invalid Pages filename")?
+                .to_string();
+            if path.contains('\\') {
+                return Err("ambiguous Pages filename".into());
+            }
+            out.push((path, metadata.len()));
+        } else {
+            return Err("unsupported Pages file type".into());
+        }
+        Ok(())
+    }
+    let mut out = vec![];
+    visit(root, root, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+fn objects(site: &Path) -> Result<(BTreeMap<String, Object>, u64), String> {
+    let mut objects = BTreeMap::new();
+    let mut public_bytes: u64 = 0;
+    for (path, bytes) in walk(site)? {
+        if archive_cache::coordinate(&path).is_ok() {
+            if bytes > OBJECT_CAP {
+                return Err(format!("archive object exceeds Git file bound: {path}"));
+            }
+            let raw = archive_cache::read(site, &path)?.ok_or("archive disappeared")?;
+            objects.insert(
+                path.clone(),
+                Object {
+                    path,
+                    blob: git_blob(&raw),
+                    bytes,
+                },
+            );
+        } else {
+            public_bytes = public_bytes
+                .checked_add(bytes)
+                .ok_or("Pages byte count overflow")?;
+        }
+    }
+    if objects.len() > 10000 {
+        return Err("archive object inventory exceeds bound".into());
+    }
+    if public_bytes > PUBLIC_CAP - MAP_CAP {
+        return Err(format!(
+            "Pages site exceeds 1 GB before publication: {public_bytes} bytes"
+        ));
+    }
+    Ok((objects, public_bytes))
+}
+pub fn plan(site: &Path) -> Result<Value, String> {
+    let (objects, public_bytes) = objects(site)?;
+    Ok(
+        json!({"archive_objects":objects.len(),"archive_bytes":objects.values().map(|v|v.bytes).sum::<u64>(),
+        "public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP}),
+    )
+}
+
+#[derive(Clone)]
+struct Api {
+    client: Client,
+    token: String,
+}
+impl Api {
+    fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        missing: bool,
+    ) -> Result<Option<Value>, String> {
+        for attempt in 0..3 {
+            let mut request = self
+                .client
+                .request(
+                    method.clone(),
+                    format!("https://api.github.com/repos/{REPOSITORY}/{path}"),
+                )
+                .bearer_auth(&self.token)
+                .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache");
+            if method == Method::GET {
+                request = request.query(&[(
+                    "observation",
+                    chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+                )]);
+            }
+            if let Some(ref body) = body {
+                request = request
+                    .header("Content-Type", "application/json")
+                    .body(body.to_string());
+            }
+            let result = request.send();
+            let transient = result
+                .as_ref()
+                .map(|r| matches!(r.status().as_u16(), 429 | 500 | 502 | 503 | 504))
+                .unwrap_or(true);
+            if method == Method::GET && transient && attempt < 2 {
+                std::thread::sleep(Duration::from_secs(attempt + 1));
+                continue;
+            }
+            let response =
+                result.map_err(|_| format!("archive GitHub {method} {path} request failed"))?;
+            let status = response.status().as_u16();
+            if missing && status == 404 {
+                return Ok(None);
+            }
+            if !response.status().is_success() {
+                return Err(format!("archive GitHub {method} {path} HTTP {status}"));
+            }
+            let mut raw = vec![];
+            response
+                .take(MAP_CAP + 1)
+                .read_to_end(&mut raw)
+                .map_err(|e| e.to_string())?;
+            if raw.len() as u64 > MAP_CAP {
+                return Err("archive GitHub response exceeds bound".into());
+            }
+            return serde_json::from_slice(&raw)
+                .map(Some)
+                .map_err(|_| "invalid archive GitHub JSON".into());
+        }
+        Err("archive GitHub read attempts exhausted".into())
+    }
+    fn required(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+        self.call(method, path, body, false)?
+            .ok_or("archive GitHub response missing".into())
+    }
+}
+#[derive(Clone, Debug)]
+struct TreeFile {
+    blob: String,
+    bytes: u64,
+}
+#[derive(Clone)]
+struct State {
+    head: Option<String>,
+    files: BTreeMap<String, TreeFile>,
+    locations: Locations,
+}
+fn sha(value: &Value) -> Result<String, String> {
+    value
+        .as_str()
+        .filter(|s| hex(s, 40))
+        .map(str::to_string)
+        .ok_or("invalid archive Git SHA".into())
+}
+fn load(api: &Api) -> Result<State, String> {
+    let Some(reference) = api.call(Method::GET, &format!("git/ref/{ARCHIVE_REF}"), None, true)?
+    else {
+        return Ok(State {
+            head: None,
+            files: BTreeMap::new(),
+            locations: Locations::empty(),
+        });
+    };
+    let head = sha(&reference["object"]["sha"])?;
+    let commit = api.required(Method::GET, &format!("git/commits/{head}"), None)?;
+    let tree = sha(&commit["tree"]["sha"])?;
+    let value = api.required(Method::GET, &format!("git/trees/{tree}?recursive=1"), None)?;
+    if value["truncated"] != false {
+        return Err("incomplete archive Git tree".into());
+    }
+    let mut files = BTreeMap::new();
+    for item in value["tree"].as_array().ok_or("archive Git tree missing")? {
+        let path = item["path"].as_str().ok_or("archive tree path missing")?;
+        if item["type"] == "tree" && matches!(path, "data" | "data/library" | "data/architecture") {
+            continue;
+        }
+        if item["type"] != "blob"
+            || item["mode"] != "100644"
+            || path != INDEX_PATH && archive_cache::coordinate(path).is_err()
+        {
+            return Err("foreign file in Pages archive reference".into());
+        }
+        let bytes = item["size"]
+            .as_u64()
+            .filter(|v| *v > 0 && *v <= OBJECT_CAP)
+            .ok_or("invalid archive Git file size")?;
+        files.insert(
+            path.into(),
+            TreeFile {
+                blob: sha(&item["sha"])?,
+                bytes,
+            },
+        );
+    }
+    let locations = if let Some(index) = files.get(INDEX_PATH) {
+        let value = api.required(Method::GET, &format!("git/blobs/{}", index.blob), None)?;
+        if value["encoding"] != "base64" {
+            return Err("invalid archive index encoding".into());
+        }
+        let encoded = value["content"]
+            .as_str()
+            .ok_or("archive index content missing")?
+            .split_whitespace()
+            .collect::<String>();
+        let raw = STANDARD
+            .decode(encoded)
+            .map_err(|_| "invalid archive index content")?;
+        if git_blob(&raw) != index.blob {
+            return Err("archive index Git digest mismatch".into());
+        }
+        decode_locations(&raw)?
+    } else {
+        Locations::empty()
+    };
+    for (path, item) in &locations.objects {
+        if !files
+            .get(path)
+            .is_some_and(|file| file.blob == item.blob && file.bytes == item.bytes)
+        {
+            return Err("archive index does not match its Git tree".into());
+        }
+    }
+    Ok(State {
+        head: Some(head),
+        files,
+        locations,
+    })
+}
+fn pending(local: &BTreeMap<String, Object>, state: &State) -> Result<Vec<Object>, String> {
+    let mut out = vec![];
+    for object in local.values() {
+        if let Some(existing) = state.files.get(&object.path) {
+            if existing.blob != object.blob || existing.bytes != object.bytes {
+                return Err("conflicting immutable archive object".into());
+            }
+        } else {
+            out.push(object.clone());
+        }
+    }
+    Ok(out)
+}
+fn extend_locations(
+    state: &State,
+    local: &BTreeMap<String, Object>,
+    mut resolve: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<Locations, String> {
+    let head = state.head.as_ref().ok_or("archive reference missing")?;
+    let mut locations = state.locations.clone();
+    for (path, file) in &state.files {
+        if path == INDEX_PATH || locations.objects.contains_key(path) {
+            continue;
+        }
+        if let Some(object) = local.get(path) {
+            if object.blob != file.blob || object.bytes != file.bytes {
+                return Err("archive source conflict".into());
+            }
+        } else {
+            let raw = resolve(path)?;
+            verify(path, &raw)?;
+            if git_blob(&raw) != file.blob || raw.len() as u64 != file.bytes {
+                return Err("unindexed archive Git object mismatch".into());
+            }
+        }
+        locations.objects.insert(
+            path.clone(),
+            Location {
+                commit: head.clone(),
+                blob: file.blob.clone(),
+                digest: format!("sha256:{}", archive_cache::coordinate(path)?),
+                bytes: file.bytes,
+            },
+        );
+    }
+    locations.validate()?;
+    Ok(locations)
+}
+fn advance(
+    state: &mut State,
+    batch: &crate::archive_git::Batch,
+    updates: Vec<(String, TreeFile)>,
+    message: &str,
+) -> Result<(), String> {
+    let mut files = state.files.clone();
+    files.extend(updates);
+    let tree = files
+        .iter()
+        .map(|(path, file)| (path.clone(), file.blob.clone()))
+        .collect();
+    let commit = batch.push(state.head.as_deref(), &tree, ARCHIVE_REF, message)?;
+    state.head = Some(commit);
+    state.files = files;
+    Ok(())
+}
+pub fn publish(site: &Path) -> Result<Value, String> {
+    if std::env::var("GITHUB_REPOSITORY").ok().as_deref() != Some(REPOSITORY)
+        || std::env::var("GITHUB_REF").ok().as_deref() != Some("refs/heads/dev")
+    {
+        return Err("archive publication requires this repository's reviewed dev workflow".into());
+    }
+    let (local, public_bytes) = objects(site)?;
+    if local.is_empty() {
+        return Err("no verified archive objects to publish".into());
+    }
+    let api = Api {
+        client: Client::builder()
+            .timeout(Duration::from_secs(180))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("pages-archive-publisher")
+            .build()
+            .map_err(|e| e.to_string())?,
+        token: std::env::var("GH_TOKEN").map_err(|_| "archive publication token missing")?,
+    };
+    let mut state = load(&api)?;
+    let missing = pending(&local, &state)?;
+    let uploaded = missing.len();
+    let mut at = 0;
+    while at < missing.len() {
+        let start = at;
+        let mut bytes = 0;
+        while at < missing.len()
+            && at - start < 32
+            && (at == start || bytes + missing[at].bytes <= BATCH_CAP)
+        {
+            bytes += missing[at].bytes;
+            at += 1;
+        }
+        let git = crate::archive_git::Batch::new(
+            &format!("https://github.com/{REPOSITORY}.git"),
+            state.head.as_deref(),
+            &api.token,
+        )?;
+        let mut files = vec![];
+        for object in &missing[start..at] {
+            let raw = archive_cache::read(site, &object.path)?.ok_or("archive disappeared")?;
+            if raw.len() as u64 != object.bytes || git.write_blob(&raw)? != object.blob {
+                return Err("archive changed during publication".into());
+            }
+            files.push((
+                object.path.clone(),
+                TreeFile {
+                    blob: object.blob.clone(),
+                    bytes: object.bytes,
+                },
+            ));
+        }
+        advance(
+            &mut state,
+            &git,
+            files,
+            "Append verified immutable Pages archive objects",
+        )?;
+        println!("Archive checkpoint: {at}/{uploaded} new objects durably referenced");
+    }
+    let head = state
+        .head
+        .as_ref()
+        .ok_or("archive reference missing")?
+        .clone();
+    let locations = extend_locations(&state, &local, |path| {
+        read_url(&public_client()?, &raw_url(&head, path)?, OBJECT_CAP, false)?
+            .ok_or("archive object missing".into())
+    })?;
+    let raw = locations.encode()?;
+    let blob = git_blob(&raw);
+    if state
+        .files
+        .get(INDEX_PATH)
+        .is_none_or(|value| value.blob != blob)
+    {
+        let git = crate::archive_git::Batch::new(
+            &format!("https://github.com/{REPOSITORY}.git"),
+            state.head.as_deref(),
+            &api.token,
+        )?;
+        if git.write_blob(&raw)? != blob {
+            return Err("archive index Git digest mismatch".into());
+        }
+        advance(
+            &mut state,
+            &git,
+            vec![(
+                INDEX_PATH.into(),
+                TreeFile {
+                    blob,
+                    bytes: raw.len() as u64,
+                },
+            )],
+            "Index verified Pages archive locations",
+        )?;
+    }
+    let path = site.join(MAP_PATH);
+    if fs::read(&path).ok().as_deref() != Some(&raw) {
+        fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        let staging = path.with_extension("json.tmp");
+        fs::write(&staging, &raw).map_err(|e| e.to_string())?;
+        fs::rename(staging, &path).map_err(|e| e.to_string())?;
+    }
+    Ok(
+        json!({"uploaded_objects":uploaded,"reused_objects":local.len()-uploaded,
+        "archive_commit":state.head,"public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP}),
+    )
+}
+pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
+    if output.exists() {
+        return Err("public staging directory already exists".into());
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let absolute = parent.canonicalize().map_err(|e| e.to_string())?.join(
+        output
+            .file_name()
+            .ok_or("public staging filename missing")?,
+    );
+    if absolute.starts_with(site.canonicalize().map_err(|e| e.to_string())?) {
+        return Err("public staging must be outside generated site".into());
+    }
+    let (objects, bytes) = objects(site)?;
+    let locations = decode_locations(&fs::read(site.join(MAP_PATH)).map_err(|e| e.to_string())?)?;
+    for (path, object) in &objects {
+        if !locations
+            .objects
+            .get(path)
+            .is_some_and(|item| item.blob == object.blob && item.bytes == object.bytes)
+        {
+            return Err("refusing to omit an unpublished archive object".into());
+        }
+    }
+    fs::create_dir(output).map_err(|e| e.to_string())?;
+    let mut count = 0;
+    for (path, _) in walk(site)? {
+        if archive_cache::coordinate(&path).is_ok() {
+            continue;
+        }
+        let target = output.join(&path);
+        fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+        if fs::hard_link(site.join(&path), &target).is_err() {
+            fs::copy(site.join(&path), &target).map_err(|e| e.to_string())?;
+        }
+        count += 1;
+    }
+    Ok(
+        json!({"public_files":count,"public_bytes":bytes,"external_archive_objects":objects.len(),"public_limit_bytes":PUBLIC_CAP}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    struct Temporary(PathBuf);
+    impl Temporary {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "pages-archive-stage-{}-{}",
+                std::process::id(),
+                chrono::Utc::now().timestamp_nanos_opt().unwrap()
+            ));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+    }
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn fixture(root: &Path, raw: &[u8]) -> Object {
+        let path = format!("data/library/{:x}.json", Sha256::digest(raw));
+        fs::create_dir_all(root.join("data/library")).unwrap();
+        fs::write(root.join(&path), raw).unwrap();
+        Object {
+            path,
+            blob: git_blob(raw),
+            bytes: raw.len() as u64,
+        }
+    }
+    fn state(local: &BTreeMap<String, Object>, commit: char) -> State {
+        State {
+            head: Some(commit.to_string().repeat(40)),
+            files: local
+                .iter()
+                .map(|(path, o)| {
+                    (
+                        path.clone(),
+                        TreeFile {
+                            blob: o.blob.clone(),
+                            bytes: o.bytes,
+                        },
+                    )
+                })
+                .collect(),
+            locations: Locations::empty(),
+        }
+    }
+    #[test]
+    fn only_missing_objects_are_planned_and_old_raw_urls_remain_immutable() {
+        let temp = Temporary::new();
+        let old = fixture(&temp.0, b"{\"old\":true}\n");
+        let mut local = BTreeMap::from([(old.path.clone(), old.clone())]);
+        let mut saved = state(&local, 'a');
+        saved.locations = extend_locations(&saved, &local, |_| {
+            panic!("local bytes are already verified")
+        })
+        .unwrap();
+        let newer = fixture(&temp.0, b"{\"new\":true}\n");
+        local.insert(newer.path.clone(), newer.clone());
+        let todo = pending(&local, &saved).unwrap();
+        assert_eq!(todo.len(), 1);
+        assert_eq!(todo[0].path, newer.path);
+        saved.head = Some("b".repeat(40));
+        saved.files.insert(
+            newer.path.clone(),
+            TreeFile {
+                blob: newer.blob,
+                bytes: newer.bytes,
+            },
+        );
+        let locations =
+            extend_locations(&saved, &local, |_| panic!("no download required")).unwrap();
+        assert_eq!(locations.objects[&old.path].commit, "a".repeat(40));
+        assert_eq!(locations.objects[&newer.path].commit, "b".repeat(40));
+        assert!(pending(&local, &saved).unwrap().is_empty());
+        saved.files.get_mut(&old.path).unwrap().blob = "f".repeat(40);
+        assert!(pending(&local, &saved).is_err());
+    }
+    #[test]
+    fn public_staging_keeps_all_source_bytes_in_the_cache_and_omits_only_published_objects() {
+        let temp = Temporary::new();
+        let site = temp.0.join("site");
+        fs::create_dir(&site).unwrap();
+        let object = fixture(&site, b"{\"snapshot\":1}\n");
+        fs::write(site.join("index.html"), b"public page").unwrap();
+        let local = BTreeMap::from([(object.path.clone(), object.clone())]);
+        let saved = state(&local, 'a');
+        let locations = extend_locations(&saved, &local, |_| panic!()).unwrap();
+        fs::write(site.join(MAP_PATH), locations.encode().unwrap()).unwrap();
+        let public = temp.0.join("public");
+        let report = stage(&site, &public).unwrap();
+        assert_eq!(report["external_archive_objects"], 1);
+        assert_eq!(fs::read(public.join("index.html")).unwrap(), b"public page");
+        assert_eq!(
+            fs::read(site.join(&object.path)).unwrap(),
+            b"{\"snapshot\":1}\n"
+        );
+        assert!(!public.join(&object.path).exists());
+        assert_eq!(
+            fs::read(public.join(MAP_PATH)).unwrap(),
+            locations.encode().unwrap()
+        );
+        fs::write(site.join(MAP_PATH), Locations::empty().encode().unwrap()).unwrap();
+        let incomplete = temp.0.join("incomplete");
+        assert!(stage(&site, &incomplete).is_err());
+        assert!(!incomplete.exists());
+    }
+    #[test]
+    fn the_official_site_budget_is_checked_before_any_archive_publication() {
+        let temp = Temporary::new();
+        let file = fs::File::create(temp.0.join("too-big.bin")).unwrap();
+        file.set_len(PUBLIC_CAP + 1).unwrap();
+        assert!(plan(&temp.0).unwrap_err().contains("exceeds 1 GB"));
+    }
+    #[test]
+    fn maps_cannot_redirect_credentials_or_replace_original_content_coordinates() {
+        let temp = Temporary::new();
+        let object = fixture(&temp.0, b"immutable");
+        let local = BTreeMap::from([(object.path.clone(), object)]);
+        let saved = state(&local, 'a');
+        let map = extend_locations(&saved, &local, |_| panic!()).unwrap();
+        let mut value = serde_json::to_value(&map).unwrap();
+        value["repository"] = json!("foreign/repository");
+        assert!(decode_locations(&serde_json::to_vec(&value).unwrap()).is_err());
+        let path = local.keys().next().unwrap();
+        value = serde_json::to_value(&map).unwrap();
+        value["objects"][path]["digest"] = json!(format!("sha256:{}", "f".repeat(64)));
+        assert!(decode_locations(&serde_json::to_vec(&value).unwrap()).is_err());
+        assert!(raw_url(&"a".repeat(40), "../../private").is_err());
+        assert!(raw_url("https://foreign.test/", path).is_err());
+    }
+}

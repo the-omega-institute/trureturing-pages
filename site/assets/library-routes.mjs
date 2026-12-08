@@ -1,4 +1,4 @@
-import { nodeSlug } from './library-core.mjs';
+import { nodeSlug } from './library-core.mjs?v=archive-storage-v1';
 
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 

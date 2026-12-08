@@ -24,7 +24,7 @@ import {
   rankedNodes,
   snapshotFromGraph,
   loadHistory,
-} from "./architecture-core.mjs?v=lean-admission-v2";
+} from "./architecture-core.mjs?v=archive-storage-v1";
 import {
   metricFacts,
   domainDistribution,

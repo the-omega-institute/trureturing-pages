@@ -1,5 +1,5 @@
 import { archivedNodeURL } from './library-routes.mjs';
-import { loadLibrary, verifiedJSON, nodeSlug } from "./library-core.mjs";
+import { loadLibrary, verifiedJSON, nodeSlug } from "./library-core.mjs?v=archive-storage-v1";
 import { t, ready as languageReady } from "./i18n.mjs";
 const base = new URL(document.body.dataset.siteRoot || "./", location.href);
 const $ = (selector) => document.querySelector(selector);

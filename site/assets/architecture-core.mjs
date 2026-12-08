@@ -1,3 +1,5 @@
+import { archiveFetch } from "./archive-fetch.mjs?v=archive-storage-v1";
+
 export const METRICS = Object.freeze({
   reach: "Downstream support",
   direct: "Direct reuse",
@@ -360,7 +362,7 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
       const position = next++;
       const entry = entries[position];
       try {
-        const file = await fetch(new URL(entry.path, base), { signal: controller.signal });
+        const file = await archiveFetch(base, entry.path, { signal: controller.signal });
         if (!file.ok) throw new Error(`Architecture snapshot HTTP ${file.status}`);
         const text = await file.text();
         if ((await sha256(text)) !== entry.digest)

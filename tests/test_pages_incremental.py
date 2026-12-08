@@ -191,6 +191,8 @@ class GeneratedReuseTests(unittest.TestCase):
     def test_monitoring_and_translation_runtime_changes_preserve_generated_cache(self):
         for name in ('tools/publication-control/src/health.rs',
                      'tools/publication-control/src/deployment.rs',
+                     'tools/publication-control/src/archive_store.rs',
+                     'tools/publication-control/src/archive_git.rs',
                      'tools/translation-agent/prompts/translate.txt'):
             self.write(name, 'updated runtime logic')
         self.commit()

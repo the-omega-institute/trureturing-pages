@@ -1,5 +1,5 @@
 import { archivedNodeURL } from './library-routes.mjs';
-import {loadLibrary, nodeSlug} from './library-core.mjs';
+import {loadLibrary, nodeSlug} from './library-core.mjs?v=archive-storage-v1';
 import {compareContent,outcomeSourceURL} from './evolution-reader-core.mjs';
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls='')=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};

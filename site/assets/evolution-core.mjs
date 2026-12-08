@@ -1,4 +1,4 @@
-import { comparisonKey } from "./architecture-core.mjs";
+import { comparisonKey } from "./architecture-core.mjs?v=archive-storage-v1";
 import { FAMILIES, familyFor } from "./atlas-public-core.mjs";
 
 export function releaseDelta(previous, current) {

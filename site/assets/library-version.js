@@ -1,4 +1,4 @@
-import { loadLibrary, nodeSlug } from "./library-core.mjs";
+import { loadLibrary, nodeSlug } from "./library-core.mjs?v=archive-storage-v1";
 import { resolveArchivedNode } from "./library-routes.mjs";
 const root = document.querySelector("#archived-concept"),
   base = new URL("./", location.href);

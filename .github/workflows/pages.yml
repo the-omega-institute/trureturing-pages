@@ -198,9 +198,14 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    # Production artifacts exceed 2.6 GB. Keep room for cold generation,
-    # verification/upload and the bounded 25-minute Pages synchronization.
-    timeout-minutes: 75
+    permissions:
+      contents: write
+      packages: read
+      pages: write
+      id-token: write
+    # History objects publish separately; the Pages artifact remains below
+    # GitHub's 1 GB site limit and ten-minute deployment bound.
+    timeout-minutes: 50
     env:
       TOPOLOGY_VERSION: 0.2.0-alpha.1
       TOPOLOGY_PRODUCER_COMMIT: dbd407d52806b4a87bb3c129f810a10d438a2b53
@@ -628,11 +633,21 @@ jobs:
       - uses: actions/configure-pages@v5
         if: steps.acquire.outputs.already_present != 'true'
 
+      - name: Publish only new verified history objects outside the Pages artifact
+        if: steps.acquire.outputs.already_present != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-archive-store -- publish _site
+
+      - name: Stage the public site within the official Pages size limit
+        if: steps.acquire.outputs.already_present != 'true'
+        run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-archive-store -- stage _site _pages_public_site
+
       - uses: actions/upload-pages-artifact@v3
         if: steps.acquire.outputs.already_present != 'true'
         id: upload
         with:
-          path: _site
+          path: _pages_public_site
 
       - name: Deploy the unified multiscale Atlas and concept state
         if: steps.acquire.outputs.already_present != 'true'

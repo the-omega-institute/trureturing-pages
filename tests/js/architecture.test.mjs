@@ -307,6 +307,7 @@ test('a requested history window reads only its snapshots and still verifies dig
   const index={schema_version:'pages-architecture-history.v1',current_truth_release_digest:entries.at(-1).truth_release_digest,entries};
   const requested=[];let corrupt=false;
   t.mock.method(globalThis,'fetch',async url=>{
+    if(url.pathname.endsWith('pages-archive-locations.v1.json'))return new Response('Missing',{status:404});
     requested.push(url.pathname);
     return url.pathname.endsWith('architecture-history.v1.json')?Response.json(index):new Response(corrupt?'{}':files.get(url.pathname));
   });
@@ -334,6 +335,7 @@ test('full history refills bounded reads before a slow snapshot finishes and pre
   t.after(()=>clearTimeout(fallback));
   const requested=[];
   t.mock.method(globalThis,'fetch',async url=>{
+    if(url.pathname.endsWith('pages-archive-locations.v1.json'))return new Response('Missing',{status:404});
     if(url.pathname.endsWith('architecture-history.v1.json'))return Response.json(index);
     requested.push(url.pathname);peak=Math.max(peak,++active);
     const position=entries.findIndex(entry=>'/'+entry.path===url.pathname);
@@ -365,6 +367,7 @@ test('a corrupt history snapshot cancels outstanding reads and returns its origi
   const index={schema_version:'pages-architecture-history.v1',current_truth_release_digest:entries.at(-1).truth_release_digest,entries};
   const requested=[],cancelled=[];
   t.mock.method(globalThis,'fetch',async(url,{signal}={})=>{
+    if(url.pathname.endsWith('pages-archive-locations.v1.json'))return new Response('Missing',{status:404});
     if(url.pathname.endsWith('architecture-history.v1.json'))return Response.json(index);
     const position=entries.findIndex(entry=>'/'+entry.path===url.pathname);
     requested.push(position);

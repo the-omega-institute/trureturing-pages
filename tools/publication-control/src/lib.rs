@@ -1,6 +1,8 @@
 //! Rolling deployment admission owned by Pages, not by research producers.
 pub mod acquisition;
 pub mod archive_cache;
+mod archive_git;
+pub mod archive_store;
 pub mod build_inputs;
 pub mod history_read;
 pub mod observation_read;
