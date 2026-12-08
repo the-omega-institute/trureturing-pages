@@ -35,13 +35,16 @@ def download(path):
     # Python's default ``Python-urllib`` user agent. Identify this bounded
     # read-only preview client explicitly so immutable public artifacts remain
     # fetchable after the redirect.
-    if re.fullmatch(r'data/(?:architecture|library)/[a-f0-9]{64}\.json(?:\.gz)?',path):
+    if (re.fullmatch(r'data/(?:architecture|library|atlas-startup|spaces)/[a-f0-9]{64}\.json(?:\.gz)?',path)
+            or path == 'data/pages-atlas-view.v1.json'):
         result=subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
             'fetch-report',BASE,path],capture_output=True,check=True)
         report=json.loads(result.stdout)
         raw=base64.b64decode(report['payload_base64'],validate=True)
         transferred=report['network_bytes']
-        if type(transferred) is not int or transferred < len(raw) or transferred > MAX_TRANSFER_BYTES:
+        # Rust meters HTTP bytes before decoding HTTP gzip or the immutable
+        # gzip object. Either can make the wire count smaller than this payload.
+        if type(transferred) is not int or transferred < 1 or transferred > MAX_TRANSFER_BYTES:
             raise ValueError('Preview input budget exceeded: '+path)
         if len(raw)>MAX_FILE_BYTES:raise ValueError('Preview expanded artifact budget exceeded: '+path)
         return raw,transferred
@@ -143,6 +146,8 @@ def build(output):
     if fast:=startup.get('fast'):
         for entry in [fast['graph'],fast['layout'],*fast['details']]:
             acquire(entry['path'],entry['digest'])
+    subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
+        'preview-transport',str(output)],check=True)
     report={'source':'published-pages-data','truth_release_digest':current['truth_release_digest'],
         'atlas_graph_digest':current['atlas_graph_digest'],'source_commit':current['source_commit'],
         'snapshot_count':len(snapshots),'architecture_count':len(architecture['entries']),

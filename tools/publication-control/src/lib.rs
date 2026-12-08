@@ -6,6 +6,7 @@ pub mod archive_store;
 pub mod build_inputs;
 pub mod history_read;
 pub mod observation_read;
+pub mod public_inputs;
 pub mod timeline;
 
 /// Pages serves mutable publication indexes with Cache-Control: max-age=600.

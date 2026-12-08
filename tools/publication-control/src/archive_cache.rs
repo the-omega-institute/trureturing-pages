@@ -7,10 +7,20 @@ use std::{
 };
 
 const CAP: u64 = 512 * 1024 * 1024;
+pub const DIRECTORIES: [&str; 5] = [
+    "architecture",
+    "library",
+    "atlas-startup",
+    "spaces",
+    "public-inputs",
+];
 pub fn coordinate(path: &str) -> Result<&str, String> {
     let tail = path
         .strip_prefix("data/architecture/")
         .or_else(|| path.strip_prefix("data/library/"))
+        .or_else(|| path.strip_prefix("data/atlas-startup/"))
+        .or_else(|| path.strip_prefix("data/spaces/"))
+        .or_else(|| path.strip_prefix("data/public-inputs/"))
         .ok_or("not an immutable archive path")?;
     let key = tail
         .strip_suffix(".json.gz")

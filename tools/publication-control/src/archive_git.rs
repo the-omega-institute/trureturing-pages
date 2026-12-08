@@ -231,7 +231,7 @@ impl Batch {
         message: &str,
     ) -> Result<String, String> {
         let mut data = vec![];
-        for folder in ["architecture", "library"] {
+        for folder in crate::archive_cache::DIRECTORIES {
             let prefix = format!("data/{folder}/");
             let entries: Vec<_> = files
                 .iter()
@@ -326,6 +326,8 @@ mod tests {
         );
         let new = second.write_blob(b"new immutable bytes").unwrap();
         files.insert("data/library/new.json".into(), new);
+        let packed = second.write_blob(b"compressed public input bytes").unwrap();
+        files.insert("data/public-inputs/source.json.gz".into(), packed);
         let advanced = second
             .push(Some(&head), &files, reference, "second archive batch")
             .unwrap();
@@ -336,6 +338,16 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(kept.stdout, b"old immutable bytes");
+        let packed = Command::new("git")
+            .arg("-C")
+            .arg(&origin)
+            .args([
+                "show",
+                &format!("{advanced}:data/public-inputs/source.json.gz"),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(packed.stdout, b"compressed public input bytes");
         let conflicting = Batch::new(&remote, Some(&head), "test-token").unwrap();
         let other = conflicting.write_blob(b"a concurrent batch").unwrap();
         files.insert("data/library/other.json".into(), other);

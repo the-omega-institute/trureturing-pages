@@ -4,6 +4,9 @@ use std::{io::Write, path::Path};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let result = match args.get(1).map(String::as_str) {
+        Some("preview-transport") if args.len() == 3 => {
+            archive_store::preview_transport(Path::new(&args[2])).map(|value| println!("{value}"))
+        }
         Some("plan") if args.len() == 3 => {
             archive_store::plan(Path::new(&args[2])).map(|value| println!("{value}"))
         }

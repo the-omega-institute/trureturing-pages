@@ -206,6 +206,11 @@ reference and resolved through `data/pages-archive-locations.v1.json`, preservin
 their original digests and validation. The Rust publisher enforces the official
 1 GB site limit before upload; the deployment wait remains bounded at ten
 minutes. No public status HTML is generated.
+Large public JSON uses an immutable, digest-checked gzip transport described by
+`data/pages-public-inputs.v1.json`; logical data identities and the bytes returned
+to consumers are preserved. Current static concept pages remain in Pages, while
+frozen duplicates use the existing verified Library version reader. The full
+checkpoint retains original JSON and rendered pages for recovery.
 On failure, a diagnostic observation reads local completed history against the
 actual served ledger and is retained as `version-status-build`. No new deployment
 is attempted on failure. The completed ingestion cache remains owned by the

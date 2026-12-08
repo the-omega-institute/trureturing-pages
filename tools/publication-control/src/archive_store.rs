@@ -3,6 +3,7 @@ use crate::{
     archive_cache,
     deployment::REPOSITORY,
     observation_read::{ReadError, attempts},
+    public_inputs,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Method, blocking::Client};
@@ -56,6 +57,8 @@ pub struct Locations {
     pub schema_version: String,
     pub repository: String,
     pub objects: BTreeMap<String, Location>,
+    #[serde(default)]
+    pub public_inputs: BTreeMap<String, public_inputs::Payload>,
 }
 impl Locations {
     fn empty() -> Self {
@@ -63,6 +66,7 @@ impl Locations {
             schema_version: SCHEMA.into(),
             repository: REPOSITORY.into(),
             objects: BTreeMap::new(),
+            public_inputs: BTreeMap::new(),
         }
     }
     fn validate(&self) -> Result<(), String> {
@@ -80,6 +84,15 @@ impl Locations {
                 || item.bytes > OBJECT_CAP
             {
                 return Err("invalid archive location binding".into());
+            }
+        }
+        if self.public_inputs.len() > 10000 {
+            return Err("public input catalog exceeds bound".into());
+        }
+        for (digest, item) in &self.public_inputs {
+            item.validate()?;
+            if digest != &item.digest || !self.objects.contains_key(&item.artifact) {
+                return Err("public input catalog has no verified archive location".into());
             }
         }
         Ok(())
@@ -127,6 +140,41 @@ fn read_url(
 ) -> Result<Option<Vec<u8>>, String> {
     read_url_metered(client, url, cap, optional, &Cell::new(0))
 }
+fn decode_transport(raw: Vec<u8>, encoding: &str, cap: u64) -> Result<Vec<u8>, ReadError> {
+    if raw.len() as u64 > cap {
+        return Err(ReadError::Permanent(
+            "archive transfer exceeds byte bound".into(),
+        ));
+    }
+    let decoded = match encoding {
+        "identity" => raw,
+        "gzip" => {
+            let mut decoded = vec![];
+            flate2::read::GzDecoder::new(raw.as_slice())
+                .take(cap + 1)
+                .read_to_end(&mut decoded)
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                        ReadError::Transient("interrupted archive HTTP gzip body".into())
+                    } else {
+                        ReadError::Permanent("invalid archive HTTP gzip body".into())
+                    }
+                })?;
+            decoded
+        }
+        _ => {
+            return Err(ReadError::Permanent(
+                "unsupported archive HTTP content encoding".into(),
+            ));
+        }
+    };
+    if decoded.len() as u64 > cap {
+        return Err(ReadError::Permanent(
+            "archive expansion exceeds byte bound".into(),
+        ));
+    }
+    Ok(decoded)
+}
 fn read_url_metered(
     client: &Client,
     url: &str,
@@ -138,7 +186,7 @@ fn read_url_metered(
         || {
             let response = client
                 .get(url)
-                .header("Accept-Encoding", "identity")
+                .header("Accept-Encoding", "gzip")
                 .header("Cache-Control", "no-cache")
                 .send()
                 .map_err(|_| ReadError::Transient("archive request failed".into()))?;
@@ -152,14 +200,20 @@ fn read_url_metered(
             if status != 200 {
                 return Err(ReadError::Permanent(format!("archive HTTP {status}")));
             }
+            let encoding = response
+                .headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .map(|value| value.to_str())
+                .transpose()
+                .map_err(|_| ReadError::Permanent("invalid archive HTTP encoding header".into()))?
+                .unwrap_or("identity")
+                .trim()
+                .to_ascii_lowercase();
             let mut raw = vec![];
             let result = response.take(cap + 1).read_to_end(&mut raw);
             transferred.set(transferred.get().saturating_add(raw.len() as u64));
             result.map_err(|_| ReadError::Transient("interrupted archive body".into()))?;
-            if raw.len() as u64 > cap {
-                return Err(ReadError::Permanent("archive exceeds byte bound".into()));
-            }
-            Ok(Some(raw))
+            decode_transport(raw, &encoding, cap).map(Some)
         },
         std::thread::sleep,
     )
@@ -172,13 +226,47 @@ pub fn fetch_report(base: &str, path: &str) -> Result<Value, String> {
     Ok(json!({"payload_base64":STANDARD.encode(raw),"network_bytes":network_bytes}))
 }
 fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
-    archive_cache::coordinate(path)?;
+    let immutable = archive_cache::coordinate(path).is_ok();
+    if !immutable && !public_inputs::logical_path(path) {
+        return Err("foreign public input coordinate".into());
+    }
     let base = reqwest::Url::parse(base).map_err(|_| "invalid archive base")?;
     if base.as_str() != "https://www.trureturing.org/" {
         return Err("foreign archive source".into());
     }
     let client = public_client()?;
     let transferred = Cell::new(0);
+    if !immutable {
+        let mut url = base
+            .join(public_inputs::MAP_PATH)
+            .map_err(|e| e.to_string())?;
+        url.query_pairs_mut().append_pair(
+            "observation",
+            &chrono::Utc::now()
+                .timestamp_nanos_opt()
+                .unwrap_or_default()
+                .to_string(),
+        );
+        let map = read_url_metered(&client, url.as_str(), MAP_CAP, true, &transferred)?
+            .map(|raw| public_inputs::Inputs::decode(&raw))
+            .transpose()?;
+        if let Some(item) = map.as_ref().and_then(|map| map.objects.get(path)) {
+            let (raw, count) = fetch_metered(base.as_str(), &item.artifact)?;
+            return Ok((
+                public_inputs::decode_payload(&raw, item)?,
+                transferred.get().saturating_add(count),
+            ));
+        }
+        let raw = read_url_metered(
+            &client,
+            base.join(path).map_err(|e| e.to_string())?.as_str(),
+            public_inputs::DECODED_CAP,
+            false,
+            &transferred,
+        )?
+        .ok_or("public input missing")?;
+        return Ok((raw, transferred.get()));
+    }
     let cap = if path.starts_with("data/architecture/") {
         16 * 1024 * 1024
     } else {
@@ -266,41 +354,59 @@ fn walk(root: &Path) -> Result<Vec<(String, u64)>, String> {
     out.sort();
     Ok(out)
 }
-fn objects(site: &Path) -> Result<(BTreeMap<String, Object>, u64), String> {
+fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, u64), String> {
     let mut objects = BTreeMap::new();
     let mut public_bytes: u64 = 0;
-    for (path, bytes) in walk(site)? {
+    let inventory = walk(site)?;
+    let mut public_files = vec![];
+    let mut directories = BTreeMap::<String, u64>::new();
+    let mut routes = std::collections::BTreeSet::new();
+    for (path, bytes) in &inventory {
+        if let Some(release) = public_inputs::frozen(path) {
+            if routes.insert(release) {
+                public_inputs::verify_route(site, path)?;
+            }
+        } else if archive_cache::coordinate(path).is_err()
+            && !public_inputs::candidate(path, *bytes)
+        {
+            public_bytes = public_bytes
+                .checked_add(*bytes)
+                .ok_or("Pages byte count overflow")?;
+            public_files.push((path.clone(), *bytes));
+            let prefix = path.split('/').take(2).collect::<Vec<_>>().join("/");
+            *directories.entry(prefix).or_default() += bytes;
+        }
+    }
+    if public_bytes > PUBLIC_CAP - MAP_CAP - 16 * 1024 * 1024 {
+        public_files.sort_by_key(|item| std::cmp::Reverse(item.1));
+        let mut directories = directories.into_iter().collect::<Vec<_>>();
+        directories.sort_by_key(|item| std::cmp::Reverse(item.1));
+        return Err(format!(
+            "Pages site exceeds 1 GB before publication: {public_bytes} bytes; {}",
+            json!({"largest_public_files":public_files.into_iter().take(12).collect::<Vec<_>>(),
+                "largest_public_directories":directories.into_iter().take(12).collect::<Vec<_>>()})
+        ));
+    }
+    for (path, bytes) in inventory {
         if archive_cache::coordinate(&path).is_ok() {
             if bytes > OBJECT_CAP {
                 return Err(format!("archive object exceeds Git file bound: {path}"));
             }
-            let raw = archive_cache::read(site, &path)?.ok_or("archive disappeared")?;
-            objects.insert(
-                path.clone(),
-                Object {
-                    path,
-                    blob: git_blob(&raw),
-                    bytes,
-                },
-            );
-        } else {
-            public_bytes = public_bytes
-                .checked_add(bytes)
-                .ok_or("Pages byte count overflow")?;
+            let blob = if verify {
+                git_blob(&archive_cache::read(site, &path)?.ok_or("archive disappeared")?)
+            } else {
+                String::new()
+            };
+            objects.insert(path.clone(), Object { path, blob, bytes });
         }
     }
     if objects.len() > 10000 {
         return Err("archive object inventory exceeds bound".into());
     }
-    if public_bytes > PUBLIC_CAP - MAP_CAP {
-        return Err(format!(
-            "Pages site exceeds 1 GB before publication: {public_bytes} bytes"
-        ));
-    }
     Ok((objects, public_bytes))
 }
 pub fn plan(site: &Path) -> Result<Value, String> {
-    let (objects, public_bytes) = objects(site)?;
+    let (objects, public_bytes) = objects(site, false)?;
     Ok(
         json!({"archive_objects":objects.len(),"archive_bytes":objects.values().map(|v|v.bytes).sum::<u64>(),
         "public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP}),
@@ -361,10 +467,10 @@ impl Api {
             }
             let mut raw = vec![];
             response
-                .take(MAP_CAP + 1)
+                .take(2 * MAP_CAP + 1)
                 .read_to_end(&mut raw)
                 .map_err(|e| e.to_string())?;
-            if raw.len() as u64 > MAP_CAP {
+            if raw.len() as u64 > 2 * MAP_CAP {
                 return Err("archive GitHub response exceeds bound".into());
             }
             return serde_json::from_slice(&raw)
@@ -415,7 +521,12 @@ fn load(api: &Api) -> Result<State, String> {
     let mut files = BTreeMap::new();
     for item in value["tree"].as_array().ok_or("archive Git tree missing")? {
         let path = item["path"].as_str().ok_or("archive tree path missing")?;
-        if item["type"] == "tree" && matches!(path, "data" | "data/library" | "data/architecture") {
+        if item["type"] == "tree"
+            && (path == "data"
+                || crate::archive_cache::DIRECTORIES
+                    .iter()
+                    .any(|folder| path == format!("data/{folder}")))
+        {
             continue;
         }
         if item["type"] != "blob"
@@ -541,10 +652,6 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     {
         return Err("archive publication requires this repository's reviewed dev workflow".into());
     }
-    let (local, public_bytes) = objects(site)?;
-    if local.is_empty() {
-        return Err("no verified archive objects to publish".into());
-    }
     let api = Api {
         client: Client::builder()
             .timeout(Duration::from_secs(180))
@@ -555,6 +662,26 @@ pub fn publish(site: &Path) -> Result<Value, String> {
         token: std::env::var("GH_TOKEN").map_err(|_| "archive publication token missing")?,
     };
     let mut state = load(&api)?;
+    let (mut local, public_bytes) = objects(site, true)?;
+    if local.is_empty() {
+        return Err("no verified archive objects to publish".into());
+    }
+    let (inputs, catalog, compressed) =
+        public_inputs::prepare(site, &walk(site)?, &state.locations.public_inputs)?;
+    for item in inputs.objects.values() {
+        let path = &item.artifact;
+        if !local.contains_key(path) && site.join(path).exists() {
+            let raw = archive_cache::read(site, path)?.ok_or("compressed public input missing")?;
+            local.insert(
+                path.clone(),
+                Object {
+                    path: path.clone(),
+                    bytes: raw.len() as u64,
+                    blob: git_blob(&raw),
+                },
+            );
+        }
+    }
     let missing = pending(&local, &state)?;
     let uploaded = missing.len();
     let mut at = 0;
@@ -600,10 +727,11 @@ pub fn publish(site: &Path) -> Result<Value, String> {
         .as_ref()
         .ok_or("archive reference missing")?
         .clone();
-    let locations = extend_locations(&state, &local, |path| {
+    let mut locations = extend_locations(&state, &local, |path| {
         read_url(&public_client()?, &raw_url(&head, path)?, OBJECT_CAP, false)?
             .ok_or("archive object missing".into())
     })?;
+    locations.public_inputs = catalog;
     let raw = locations.encode()?;
     let blob = git_blob(&raw);
     if state
@@ -634,17 +762,24 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     }
     let path = site.join(MAP_PATH);
     if fs::read(&path).ok().as_deref() != Some(&raw) {
-        fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        let staging = path.with_extension("json.tmp");
-        fs::write(&staging, &raw).map_err(|e| e.to_string())?;
-        fs::rename(staging, &path).map_err(|e| e.to_string())?;
+        public_inputs::replace(site, MAP_PATH, &raw)?;
     }
+    public_inputs::replace(site, public_inputs::MAP_PATH, &inputs.encode()?)?;
     Ok(
         json!({"uploaded_objects":uploaded,"reused_objects":local.len()-uploaded,
-        "archive_commit":state.head,"public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP}),
+        "archive_commit":state.head,"public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP,
+        "compressed_inputs_created":compressed,"public_input_paths":inputs.objects.len()}),
     )
 }
 pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
+    for path in [
+        "assets/public-input-fetch.js",
+        "assets/public-input-fetch.mjs",
+    ] {
+        if !site.join(path).is_file() {
+            return Err("public input browser adapter is unavailable".into());
+        }
+    }
     if output.exists() {
         return Err("public staging directory already exists".into());
     }
@@ -660,8 +795,27 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
     if absolute.starts_with(site.canonicalize().map_err(|e| e.to_string())?) {
         return Err("public staging must be outside generated site".into());
     }
-    let (objects, bytes) = objects(site)?;
+    let (objects, _) = objects(site, true)?;
     let locations = decode_locations(&fs::read(site.join(MAP_PATH)).map_err(|e| e.to_string())?)?;
+    let inputs = public_inputs::Inputs::decode(
+        &fs::read(site.join(public_inputs::MAP_PATH)).map_err(|e| e.to_string())?,
+    )?;
+    for (path, size) in walk(site)? {
+        if !public_inputs::candidate(&path, size) {
+            continue;
+        }
+        let item = inputs
+            .objects
+            .get(&path)
+            .ok_or("refusing to omit an unbound public JSON input")?;
+        let raw = fs::read(site.join(&path)).map_err(|e| e.to_string())?;
+        if public_inputs::digest(&raw) != item.digest
+            || item.bytes != size
+            || !locations.objects.contains_key(&item.artifact)
+        {
+            return Err("public JSON transport binding mismatch".into());
+        }
+    }
     for (path, object) in &objects {
         if !locations
             .objects
@@ -673,19 +827,52 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
     }
     fs::create_dir(output).map_err(|e| e.to_string())?;
     let mut count = 0;
-    for (path, _) in walk(site)? {
-        if archive_cache::coordinate(&path).is_ok() {
+    let mut bytes = 0u64;
+    for (path, size) in walk(site)? {
+        if archive_cache::coordinate(&path).is_ok()
+            || public_inputs::frozen(&path).is_some()
+            || public_inputs::candidate(&path, size)
+        {
             continue;
         }
         let target = output.join(&path);
         fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
-        if fs::hard_link(site.join(&path), &target).is_err() {
+        if path.ends_with(".html") {
+            let raw = public_inputs::inject_html(
+                &fs::read(site.join(&path)).map_err(|e| e.to_string())?,
+                &path,
+            )?;
+            bytes += raw.len() as u64;
+            fs::write(&target, raw).map_err(|e| e.to_string())?;
+        } else if fs::hard_link(site.join(&path), &target).is_err() {
             fs::copy(site.join(&path), &target).map_err(|e| e.to_string())?;
+            bytes += size;
+        } else {
+            bytes += size;
         }
         count += 1;
     }
+    if bytes > PUBLIC_CAP {
+        return Err("staged public site exceeds official 1 GB limit".into());
+    }
     Ok(
         json!({"public_files":count,"public_bytes":bytes,"external_archive_objects":objects.len(),"public_limit_bytes":PUBLIC_CAP}),
+    )
+}
+
+pub fn preview_transport(site: &Path) -> Result<Value, String> {
+    let inventory = walk(site)?;
+    let (inputs, _, compressed) = public_inputs::prepare(site, &inventory, &BTreeMap::new())?;
+    public_inputs::replace(site, public_inputs::MAP_PATH, &inputs.encode()?)?;
+    for (path, _) in inventory {
+        if path.ends_with(".html") {
+            let raw = fs::read(site.join(&path)).map_err(|e| e.to_string())?;
+            fs::write(site.join(&path), public_inputs::inject_html(&raw, &path)?)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(
+        json!({"preview_transport_paths":inputs.objects.len(),"compressed_inputs_created":compressed,"deployment":false}),
     )
 }
 
@@ -693,13 +880,39 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn http_gzip_preserves_the_original_artifact_compression_and_bounds_both_layers() {
+        fn gzip(raw: &[u8]) -> Vec<u8> {
+            use std::io::Write;
+            let mut encoder = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+            encoder.write_all(raw).unwrap();
+            encoder.finish().unwrap()
+        }
+        let raw = [b"{\"graph\":\"".as_slice(), &vec![b'x'; 10000], b"\"}\n"].concat();
+        let transport = gzip(&raw);
+        assert!(transport.len() < raw.len());
+        assert_eq!(
+            decode_transport(transport.clone(), "gzip", 20000).unwrap(),
+            raw
+        );
+        let artifact = gzip(&raw);
+        assert_eq!(
+            decode_transport(gzip(&artifact), "gzip", 20000).unwrap(),
+            artifact
+        );
+        assert!(decode_transport(transport, "gzip", 1000).is_err());
+        assert!(decode_transport(vec![0; 1001], "identity", 1000).is_err());
+        assert!(decode_transport(vec![], "br", 1000).is_err());
+    }
     struct Temporary(PathBuf);
     impl Temporary {
         fn new() -> Self {
+            static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let root = std::env::temp_dir().join(format!(
-                "pages-archive-stage-{}-{}",
+                "pages-archive-stage-{}-{}-{}",
                 std::process::id(),
-                chrono::Utc::now().timestamp_nanos_opt().unwrap()
+                chrono::Utc::now().timestamp_nanos_opt().unwrap(),
+                SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             fs::create_dir(&root).unwrap();
             Self(root)
@@ -774,16 +987,52 @@ mod tests {
         let temp = Temporary::new();
         let site = temp.0.join("site");
         fs::create_dir(&site).unwrap();
+        fs::create_dir_all(site.join("assets")).unwrap();
+        fs::write(
+            site.join("assets/public-input-fetch.js"),
+            b"browser adapter",
+        )
+        .unwrap();
+        fs::write(
+            site.join("assets/public-input-fetch.mjs"),
+            b"browser adapter",
+        )
+        .unwrap();
         let object = fixture(&site, b"{\"snapshot\":1}\n");
-        fs::write(site.join("index.html"), b"public page").unwrap();
+        let card = b"<details data-result-row><summary>Original result</summary></details>";
+        let card_path = format!(
+            "assets/result-cards/{}.html",
+            &public_inputs::digest(card)[7..]
+        );
+        fs::create_dir_all(site.join("assets/result-cards")).unwrap();
+        fs::write(site.join(&card_path), card).unwrap();
+        fs::write(
+            site.join("index.html"),
+            b"<html><head></head><body>public page</body></html>",
+        )
+        .unwrap();
+        fs::write(
+            site.join(public_inputs::MAP_PATH),
+            public_inputs::Inputs::empty().encode().unwrap(),
+        )
+        .unwrap();
         let local = BTreeMap::from([(object.path.clone(), object.clone())]);
         let saved = state(&local, 'a');
         let locations = extend_locations(&saved, &local, |_| panic!()).unwrap();
         fs::write(site.join(MAP_PATH), locations.encode().unwrap()).unwrap();
         let public = temp.0.join("public");
         let report = stage(&site, &public).unwrap();
+        assert_eq!(fs::read(public.join(&card_path)).unwrap(), card);
         assert_eq!(report["external_archive_objects"], 1);
-        assert_eq!(fs::read(public.join("index.html")).unwrap(), b"public page");
+        assert!(
+            fs::read_to_string(public.join("index.html"))
+                .unwrap()
+                .contains("public-input-fetch.js")
+        );
+        assert_eq!(
+            fs::read(site.join("index.html")).unwrap(),
+            b"<html><head></head><body>public page</body></html>"
+        );
         assert_eq!(
             fs::read(site.join(&object.path)).unwrap(),
             b"{\"snapshot\":1}\n"
@@ -797,6 +1046,70 @@ mod tests {
         let incomplete = temp.0.join("incomplete");
         assert!(stage(&site, &incomplete).is_err());
         assert!(!incomplete.exists());
+    }
+    #[test]
+    fn public_staging_preserves_original_graphs_and_routes_only_verified_compressed_bytes() {
+        let temp = Temporary::new();
+        let site = temp.0.join("site");
+        fs::create_dir_all(site.join("assets")).unwrap();
+        fs::create_dir_all(site.join("data")).unwrap();
+        for path in [
+            "public-input-fetch.js",
+            "public-input-fetch.mjs",
+            "library-version.js",
+        ] {
+            fs::write(site.join("assets").join(path), b"browser adapter").unwrap();
+        }
+        fs::write(
+            site.join("library-version.html"),
+            b"<head>version reader</head>",
+        )
+        .unwrap();
+        fs::write(
+            site.join("404.html"),
+            b"<head>archivedRoute library-version.html</head>",
+        )
+        .unwrap();
+        let release = "a".repeat(64);
+        fs::write(site.join("data/library-history.v1.json"), serde_json::to_vec(&json!({
+            "schema_version":"pages-library-history.v1","entries":[{"truth_release_digest":format!("sha256:{release}")}]
+        })).unwrap()).unwrap();
+        let frozen = format!("release/{release}/node/{}/index.html", "b".repeat(64));
+        fs::create_dir_all(site.join(&frozen).parent().unwrap()).unwrap();
+        fs::write(site.join(&frozen), b"<head>original frozen page</head>").unwrap();
+        let raw = [
+            b"{\"graph\":\"".as_slice(),
+            &vec![b'x'; 1024 * 1024],
+            b"\"}\n",
+        ]
+        .concat();
+        fs::write(site.join("data/truth-graph.v1.json"), &raw).unwrap();
+        let (inputs, catalog, _) =
+            public_inputs::prepare(&site, &walk(&site).unwrap(), &BTreeMap::new()).unwrap();
+        let (local, _) = objects(&site, true).unwrap();
+        let state = state(&local, 'a');
+        let mut locations = extend_locations(&state, &local, |_| panic!()).unwrap();
+        locations.public_inputs = catalog;
+        fs::write(site.join(MAP_PATH), locations.encode().unwrap()).unwrap();
+        fs::write(site.join(public_inputs::MAP_PATH), inputs.encode().unwrap()).unwrap();
+        let output = temp.0.join("public");
+        stage(&site, &output).unwrap();
+        assert!(!output.join("data/truth-graph.v1.json").exists());
+        assert!(!output.join(&frozen).exists());
+        assert!(output.join("library-version.html").is_file());
+        assert_eq!(
+            fs::read(site.join("data/truth-graph.v1.json")).unwrap(),
+            raw
+        );
+        assert_eq!(
+            fs::read(site.join(&frozen)).unwrap(),
+            b"<head>original frozen page</head>"
+        );
+        fs::write(site.join("data/truth-graph.v1.json"), vec![b'y'; raw.len()]).unwrap();
+        assert!(
+            stage(&site, &temp.0.join("corrupt")).is_err(),
+            "a mismatched original must never be omitted"
+        );
     }
     #[test]
     fn the_official_site_budget_is_checked_before_any_archive_publication() {
