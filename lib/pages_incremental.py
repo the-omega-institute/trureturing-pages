@@ -11,6 +11,7 @@ import shutil
 import subprocess
 
 from lib import reconcile_releases as reconcile, vertical_smoke
+from lib.living_library import native_archive_binary
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = 'pages-build-cache.v1'
@@ -50,9 +51,8 @@ def inputs(root=ROOT):
     modules = build_modules(root)
     source, build = {}, {}
     candidates = tracked(root)
-    native = subprocess.run(['cargo', 'run', '--quiet', '--locked', '--manifest-path',
-        str(ROOT / 'tools/publication-control/Cargo.toml'), '--bin', 'pages-archive-cache', '--',
-        'generation-paths'], input=json.dumps(candidates).encode(), capture_output=True, check=True)
+    native = subprocess.run([native_archive_binary(), 'generation-paths'],
+        input=json.dumps(candidates).encode(), capture_output=True, check=True)
     for name in json.loads(native.stdout):
         path = Path(name)
         if name.startswith('site/'):
@@ -160,9 +160,7 @@ def main(argv=None):
             # or generator changes. Mutable indexes are fetched afresh later.
             archive_cache = os.environ.get('PAGES_ARCHIVE_CACHE')
             if archive_cache and args.site.exists():
-                subprocess.run(['cargo', 'run', '--quiet', '--locked', '--manifest-path',
-                    str(ROOT / 'tools/publication-control/Cargo.toml'), '--bin', 'pages-archive-cache',
-                    '--', 'retain', str(args.site), archive_cache], check=True)
+                subprocess.run([native_archive_binary(), 'retain', str(args.site), archive_cache], check=True)
             # Dedicated build output only: the original producer requires a fresh tree.
             shutil.rmtree(args.site, ignore_errors=True)
             shutil.rmtree(args.manifest.parent, ignore_errors=True)

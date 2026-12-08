@@ -14,7 +14,7 @@ from urllib.parse import urljoin
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from lib.living_library import validate_index, archive_json, render_research
+from lib.living_library import validate_index, archive_json, render_research, native_archive_binary
 from lib.knowledge_pages import render_knowledge_site
 from lib.vertical_smoke import MAX_FILE_BYTES
 # The repository alias redirects to HTTP and a separate, older cache view.
@@ -66,9 +66,7 @@ def build(output):
         raw=None
         cache=os.environ.get('PAGES_PREVIEW_CACHE')
         if expected and cache:
-            result=subprocess.run(['cargo','run','--quiet','--locked','--manifest-path',
-                str(ROOT/'tools/publication-control/Cargo.toml'),'--bin','pages-archive-cache','--',
-                'read-bound',cache,path,expected],capture_output=True)
+            result=subprocess.run([native_archive_binary(),'read-bound',cache,path,expected],capture_output=True)
             if result.returncode==0:
                 raw=result.stdout;reused+=1
             elif result.returncode!=3:

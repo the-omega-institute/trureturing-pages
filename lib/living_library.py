@@ -5,6 +5,7 @@ import argparse
 from collections.abc import Iterable, Iterator
 import hashlib
 import gzip
+from functools import lru_cache
 from http.client import IncompleteRead
 import io
 from itertools import chain
@@ -35,6 +36,17 @@ REMOTE_USER_AGENT = "trureturing-pages/1.0"
 NATIVE_ARCHIVE = ['cargo', 'run', '--quiet', '--locked', '--manifest-path',
                   str(Path(__file__).resolve().parents[1] / 'tools/publication-control/Cargo.toml'),
                   '--bin', 'pages-archive-cache', '--']
+
+
+@lru_cache(maxsize=1)
+def native_archive_binary():
+    """Build once, then reuse the executable for every immutable object."""
+    manifest = Path(__file__).resolve().parents[1] / 'tools/publication-control/Cargo.toml'
+    metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--no-deps',
+        '--format-version', '1', '--manifest-path', str(manifest)]))
+    subprocess.run(['cargo', 'build', '--quiet', '--locked', '--manifest-path', str(manifest),
+                    '--bin', 'pages-archive-cache'], check=True)
+    return str(Path(metadata['target_directory']) / 'debug/pages-archive-cache')
 
 
 def render_math(renderer, tokens, idx, options, env):
@@ -233,7 +245,7 @@ def read_remote(base: str, path: str, optional=False) -> bytes | None:
     archive_cache = os.environ.get('PAGES_ARCHIVE_CACHE')
     if (archive_cache and base.rstrip('/') == 'https://www.trureturing.org'
             and re.fullmatch(r'data/library/[a-f0-9]{64}\.json(?:\.gz)?', path)):
-        cached = subprocess.run([*NATIVE_ARCHIVE, 'read', archive_cache, path], capture_output=True)
+        cached = subprocess.run([native_archive_binary(), 'read', archive_cache, path], capture_output=True)
         if cached.returncode == 0:
             return cached.stdout
         if cached.returncode != 3:
@@ -420,7 +432,7 @@ def append_timeline(prior: dict, archived: Iterable[tuple[dict, dict, bytes]], s
                     for problem in item['problems']]}
     request = {'timeline': archive_json(coordinate, raw), 'before': projection(latest), 'after': projection(snapshot),
                'observation': len(prior['entries'])}
-    result = subprocess.run([*NATIVE_ARCHIVE, 'append-timeline'],
+    result = subprocess.run([native_archive_binary(), 'append-timeline'],
                             input=json.dumps(request, ensure_ascii=False).encode(), capture_output=True)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors='replace'))
