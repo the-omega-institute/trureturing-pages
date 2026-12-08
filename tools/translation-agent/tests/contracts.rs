@@ -54,6 +54,21 @@ fn formula_prose_and_numbered_modifiers_cannot_silently_change_meaning() {
     assert!(c::mask_candidate("sum-3 rectangles", "元素和为 -3 的矩形").is_err());
     assert!(
         c::mask_candidate(
+            "For a hypothetical span-39 coloring",
+            "假设存在一种跨度为 39 的染色"
+        )
+        .is_ok()
+    );
+    assert!(
+        c::mask_candidate(
+            "For a hypothetical span-39 coloring",
+            "假设存在一种跨度为 -39 的染色"
+        )
+        .is_err()
+    );
+    assert!(c::mask_candidate("A value of -39", "值为 39").is_err());
+    assert!(
+        c::mask_candidate(
             r"$\min_{i,j\text{ distinct}} f(i,j)$",
             r"$\min_{i,j\text{ distinct}} f(i,j)$"
         )

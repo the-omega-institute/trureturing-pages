@@ -45,7 +45,7 @@ static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d").unwrap());
 static CHINESE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\u{3400}-\u{9fff}]").unwrap());
 static ENGLISH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b[A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){2,}\b").unwrap());
-const NUMBERED: &str = "arity base bound by case characteristic class codimension color colour degree depth dimension height index length level mod modulo multiplicity non order period phase rank revision size spin stage step sum tier token type version weight width";
+const NUMBERED: &str = "arity base bound by case characteristic class codimension color colour degree depth dimension height index length level mod modulo multiplicity non order period phase rank revision size span spin stage step sum tier token type version weight width";
 
 fn numbered_word(text: &str) -> bool {
     let start = text

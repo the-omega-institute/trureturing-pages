@@ -39,6 +39,15 @@ class Client:
 
 
 class PublishedSourceTests(unittest.TestCase):
+    def test_span_modifier_preserves_positive_span_and_actual_negative_values(self):
+        original = 'For a hypothetical span-39 coloring'
+        target = '假设存在一种跨度为 39 的染色'
+        mask_candidate(original, target)
+        with self.assertRaises(ValueError):
+            mask_candidate(original, target.replace('39', '-39'))
+        with self.assertRaises(ValueError):
+            mask_candidate('A value of -39', '值为 39')
+
     def test_sum_number_modifier_cannot_become_a_negative_block_sum(self):
         original='Use two copies of the sum-3 rectangles.'
         good='使用两份块和为 3 的矩形。'
