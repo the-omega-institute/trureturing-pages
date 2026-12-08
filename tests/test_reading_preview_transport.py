@@ -17,6 +17,18 @@ class Response(io.BytesIO):
 
 
 class ReadingPreviewTransportTests(unittest.TestCase):
+    def test_native_graph_transport_counts_compressed_network_bytes_before_expansion(self):
+        artifact = b'{"original":"' + b'x' * 10000 + b'"}\n'
+        transferred = len(gzip.compress(artifact)) + 321
+        report = SimpleNamespace(stdout=json.dumps({
+            'payload_base64': base64.b64encode(artifact).decode(),
+            'network_bytes': transferred,
+        }).encode())
+        with patch.object(preview, 'native_archive_binary', return_value='/tmp/pages-archive-cache'), \
+             patch.object(preview.subprocess, 'run', return_value=report):
+            self.assertEqual(preview.download('data/pages-atlas-view.v1.json'), (artifact, transferred))
+        self.assertLess(transferred, len(artifact))
+
     def test_native_archive_transport_preserves_gzip_and_counts_all_network_bytes(self):
         artifact = gzip.compress(b'{"immutable":"snapshot"}')
         path = 'data/library/' + sha256(artifact).hexdigest() + '.json.gz'

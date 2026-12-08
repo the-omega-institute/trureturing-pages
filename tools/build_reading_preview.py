@@ -42,7 +42,10 @@ def download(path):
         report=json.loads(result.stdout)
         raw=base64.b64decode(report['payload_base64'],validate=True)
         transferred=report['network_bytes']
-        if type(transferred) is not int or transferred < len(raw) or transferred > MAX_TRANSFER_BYTES:
+        # Canonical large JSON is decoded by Rust from its immutable gzip
+        # transport; its network count can be smaller than the original bytes.
+        minimum = 1 if path == 'data/pages-atlas-view.v1.json' else len(raw)
+        if type(transferred) is not int or transferred < minimum or transferred > MAX_TRANSFER_BYTES:
             raise ValueError('Preview input budget exceeded: '+path)
         if len(raw)>MAX_FILE_BYTES:raise ValueError('Preview expanded artifact budget exceeded: '+path)
         return raw,transferred

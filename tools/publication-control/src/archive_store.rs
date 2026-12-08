@@ -721,12 +721,9 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     }
     let path = site.join(MAP_PATH);
     if fs::read(&path).ok().as_deref() != Some(&raw) {
-        fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        let staging = path.with_extension("json.tmp");
-        fs::write(&staging, &raw).map_err(|e| e.to_string())?;
-        fs::rename(staging, &path).map_err(|e| e.to_string())?;
+        public_inputs::replace(site, MAP_PATH, &raw)?;
     }
-    fs::write(site.join(public_inputs::MAP_PATH), inputs.encode()?).map_err(|e| e.to_string())?;
+    public_inputs::replace(site, public_inputs::MAP_PATH, &inputs.encode()?)?;
     Ok(
         json!({"uploaded_objects":uploaded,"reused_objects":local.len()-uploaded,
         "archive_commit":state.head,"public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP,
@@ -825,7 +822,7 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
 pub fn preview_transport(site: &Path) -> Result<Value, String> {
     let inventory = walk(site)?;
     let (inputs, _, compressed) = public_inputs::prepare(site, &inventory, &BTreeMap::new())?;
-    fs::write(site.join(public_inputs::MAP_PATH), inputs.encode()?).map_err(|e| e.to_string())?;
+    public_inputs::replace(site, public_inputs::MAP_PATH, &inputs.encode()?)?;
     for (path, _) in inventory {
         if path.ends_with(".html") {
             let raw = fs::read(site.join(&path)).map_err(|e| e.to_string())?;

@@ -48,3 +48,16 @@ sha2 = "0.10"
 sha1 = "0.10"
 flate2 = "1"
 libc = "0.2"
+
+# CI invokes dev binaries; bulk cryptography and gzip must still be optimized.
+[profile.dev.package.sha1]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3

@@ -15,6 +15,38 @@ pub const MAP_PATH: &str = "data/pages-public-inputs.v1.json";
 pub const DECODED_CAP: u64 = 512 * 1024 * 1024;
 const THRESHOLD: u64 = 1024 * 1024;
 pub const SCHEMA: &str = "pages-public-inputs.v1";
+pub fn replace(site: &Path, path: &str, raw: &[u8]) -> Result<(), String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    struct Pending(std::path::PathBuf);
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+    let parent = site
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let pending_path = parent.join(format!(
+        ".pages-input-{}-{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let target = site.join(path);
+    fs::create_dir_all(target.parent().ok_or("public input parent missing")?)
+        .map_err(|e| e.to_string())?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&pending_path)
+        .map_err(|e| e.to_string())?;
+    let pending = Pending(pending_path);
+    file.write_all(raw).map_err(|e| e.to_string())?;
+    drop(file);
+    fs::rename(&pending.0, target).map_err(|e| e.to_string())?;
+    Ok(())
+}
 pub fn digest(raw: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(raw))
 }
@@ -209,9 +241,7 @@ pub fn prepare(
                 return Err("compressed input exceeds Git object bound".into());
             }
             let artifact = format!("data/public-inputs/{}.json.gz", &digest(&encoded)[7..]);
-            let target = site.join(&artifact);
-            fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
-            fs::write(target, &encoded).map_err(|e| e.to_string())?;
+            replace(site, &artifact, &encoded)?;
             let item = Payload {
                 digest: original.clone(),
                 bytes: *bytes,
