@@ -408,7 +408,17 @@ def append_timeline(prior: dict, archived: Iterable[tuple[dict, dict, bytes]], s
     raw = local.read_bytes() if local.exists() or not previous_url else read_remote(previous_url, coordinate['path'])
     if digest(raw) != key:
         raise ValueError('Archived Library timeline failed verification.')
-    request = {'timeline': archive_json(coordinate, raw), 'before': latest, 'after': snapshot,
+    # Transfer only fields read by the timeline contract, after the existing
+    # complete snapshot validation. Prose, edges and dossier bodies are not diff inputs.
+    def projection(item):
+        return {'schema_version': item['schema_version'],
+                'graph': {'nodes': [{key: node[key] for key in
+                    ('id', 'title', 'human_title', 'content_digest', 'source_blob') if key in node}
+                    for node in item['graph']['nodes']]},
+                'problems': [{key: problem[key] for key in
+                    ('slug', 'motivation_gids', 'source_digest', 'resolution') if key in problem}
+                    for problem in item['problems']]}
+    request = {'timeline': archive_json(coordinate, raw), 'before': projection(latest), 'after': projection(snapshot),
                'observation': len(prior['entries'])}
     result = subprocess.run([*NATIVE_ARCHIVE, 'append-timeline'],
                             input=json.dumps(request, ensure_ascii=False).encode(), capture_output=True)
