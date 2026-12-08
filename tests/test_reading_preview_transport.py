@@ -43,7 +43,7 @@ class ReadingPreviewTransportTests(unittest.TestCase):
             self.assertEqual(preview.download(path), (artifact, transferred))
             self.assertEqual(request.call_args.args[0], [
                 '/tmp/pages-archive-store', 'fetch-report', preview.BASE, path])
-        for invalid in (len(artifact) - 1, preview.MAX_TRANSFER_BYTES + 1, True):
+        for invalid in (0, -1, preview.MAX_TRANSFER_BYTES + 1, True):
             with self.subTest(network_bytes=invalid), \
                  patch.object(preview, 'native_archive_binary', return_value='/tmp/pages-archive-cache'), \
                  patch.object(preview.subprocess, 'run', return_value=response(invalid)):

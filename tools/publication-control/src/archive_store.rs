@@ -140,6 +140,41 @@ fn read_url(
 ) -> Result<Option<Vec<u8>>, String> {
     read_url_metered(client, url, cap, optional, &Cell::new(0))
 }
+fn decode_transport(raw: Vec<u8>, encoding: &str, cap: u64) -> Result<Vec<u8>, ReadError> {
+    if raw.len() as u64 > cap {
+        return Err(ReadError::Permanent(
+            "archive transfer exceeds byte bound".into(),
+        ));
+    }
+    let decoded = match encoding {
+        "identity" => raw,
+        "gzip" => {
+            let mut decoded = vec![];
+            flate2::read::GzDecoder::new(raw.as_slice())
+                .take(cap + 1)
+                .read_to_end(&mut decoded)
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                        ReadError::Transient("interrupted archive HTTP gzip body".into())
+                    } else {
+                        ReadError::Permanent("invalid archive HTTP gzip body".into())
+                    }
+                })?;
+            decoded
+        }
+        _ => {
+            return Err(ReadError::Permanent(
+                "unsupported archive HTTP content encoding".into(),
+            ));
+        }
+    };
+    if decoded.len() as u64 > cap {
+        return Err(ReadError::Permanent(
+            "archive expansion exceeds byte bound".into(),
+        ));
+    }
+    Ok(decoded)
+}
 fn read_url_metered(
     client: &Client,
     url: &str,
@@ -151,7 +186,7 @@ fn read_url_metered(
         || {
             let response = client
                 .get(url)
-                .header("Accept-Encoding", "identity")
+                .header("Accept-Encoding", "gzip")
                 .header("Cache-Control", "no-cache")
                 .send()
                 .map_err(|_| ReadError::Transient("archive request failed".into()))?;
@@ -165,14 +200,20 @@ fn read_url_metered(
             if status != 200 {
                 return Err(ReadError::Permanent(format!("archive HTTP {status}")));
             }
+            let encoding = response
+                .headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .map(|value| value.to_str())
+                .transpose()
+                .map_err(|_| ReadError::Permanent("invalid archive HTTP encoding header".into()))?
+                .unwrap_or("identity")
+                .trim()
+                .to_ascii_lowercase();
             let mut raw = vec![];
             let result = response.take(cap + 1).read_to_end(&mut raw);
             transferred.set(transferred.get().saturating_add(raw.len() as u64));
             result.map_err(|_| ReadError::Transient("interrupted archive body".into()))?;
-            if raw.len() as u64 > cap {
-                return Err(ReadError::Permanent("archive exceeds byte bound".into()));
-            }
-            Ok(Some(raw))
+            decode_transport(raw, &encoding, cap).map(Some)
         },
         std::thread::sleep,
     )
@@ -839,6 +880,30 @@ pub fn preview_transport(site: &Path) -> Result<Value, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn http_gzip_preserves_the_original_artifact_compression_and_bounds_both_layers() {
+        fn gzip(raw: &[u8]) -> Vec<u8> {
+            use std::io::Write;
+            let mut encoder = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+            encoder.write_all(raw).unwrap();
+            encoder.finish().unwrap()
+        }
+        let raw = [b"{\"graph\":\"".as_slice(), &vec![b'x'; 10000], b"\"}\n"].concat();
+        let transport = gzip(&raw);
+        assert!(transport.len() < raw.len());
+        assert_eq!(
+            decode_transport(transport.clone(), "gzip", 20000).unwrap(),
+            raw
+        );
+        let artifact = gzip(&raw);
+        assert_eq!(
+            decode_transport(gzip(&artifact), "gzip", 20000).unwrap(),
+            artifact
+        );
+        assert!(decode_transport(transport, "gzip", 1000).is_err());
+        assert!(decode_transport(vec![0; 1001], "identity", 1000).is_err());
+        assert!(decode_transport(vec![], "br", 1000).is_err());
+    }
     struct Temporary(PathBuf);
     impl Temporary {
         fn new() -> Self {
