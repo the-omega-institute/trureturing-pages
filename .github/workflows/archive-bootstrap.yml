@@ -1,6 +1,11 @@
 name: Bootstrap immutable Pages archive objects
 on:
   workflow_dispatch:
+    inputs:
+      measure_only:
+        description: 'Measure a candidate public site without publishing archive objects'
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -8,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   bootstrap:
-    if: github.repository == 'the-omega-institute/trureturing-pages' && github.ref == 'refs/heads/dev'
+    if: github.repository == 'the-omega-institute/trureturing-pages' && (github.ref == 'refs/heads/dev' || inputs.measure_only)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -29,6 +34,7 @@ jobs:
       - name: Measure the public site before changing archive storage
         run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-archive-store -- plan _site
       - name: Append missing content hashes with durable batch checkpoints
+        if: github.ref == 'refs/heads/dev' && !inputs.measure_only
         env:
           GH_TOKEN: ${{ github.token }}
         run: cargo run --locked --manifest-path tools/publication-control/Cargo.toml --bin pages-archive-store -- publish _site

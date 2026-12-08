@@ -269,7 +269,30 @@ fn walk(root: &Path) -> Result<Vec<(String, u64)>, String> {
 fn objects(site: &Path) -> Result<(BTreeMap<String, Object>, u64), String> {
     let mut objects = BTreeMap::new();
     let mut public_bytes: u64 = 0;
-    for (path, bytes) in walk(site)? {
+    let inventory = walk(site)?;
+    let mut public_files = vec![];
+    let mut directories = BTreeMap::<String, u64>::new();
+    for (path, bytes) in &inventory {
+        if archive_cache::coordinate(path).is_err() {
+            public_bytes = public_bytes
+                .checked_add(*bytes)
+                .ok_or("Pages byte count overflow")?;
+            public_files.push((path.clone(), *bytes));
+            let prefix = path.split('/').take(2).collect::<Vec<_>>().join("/");
+            *directories.entry(prefix).or_default() += bytes;
+        }
+    }
+    if public_bytes > PUBLIC_CAP - MAP_CAP {
+        public_files.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut directories = directories.into_iter().collect::<Vec<_>>();
+        directories.sort_by(|a, b| b.1.cmp(&a.1));
+        return Err(format!(
+            "Pages site exceeds 1 GB before publication: {public_bytes} bytes; {}",
+            json!({"largest_public_files":public_files.into_iter().take(12).collect::<Vec<_>>(),
+                "largest_public_directories":directories.into_iter().take(12).collect::<Vec<_>>()})
+        ));
+    }
+    for (path, bytes) in inventory {
         if archive_cache::coordinate(&path).is_ok() {
             if bytes > OBJECT_CAP {
                 return Err(format!("archive object exceeds Git file bound: {path}"));
@@ -283,19 +306,10 @@ fn objects(site: &Path) -> Result<(BTreeMap<String, Object>, u64), String> {
                     bytes,
                 },
             );
-        } else {
-            public_bytes = public_bytes
-                .checked_add(bytes)
-                .ok_or("Pages byte count overflow")?;
         }
     }
     if objects.len() > 10000 {
         return Err("archive object inventory exceeds bound".into());
-    }
-    if public_bytes > PUBLIC_CAP - MAP_CAP {
-        return Err(format!(
-            "Pages site exceeds 1 GB before publication: {public_bytes} bytes"
-        ));
     }
     Ok((objects, public_bytes))
 }
@@ -696,10 +710,12 @@ mod tests {
     struct Temporary(PathBuf);
     impl Temporary {
         fn new() -> Self {
+            static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let root = std::env::temp_dir().join(format!(
-                "pages-archive-stage-{}-{}",
+                "pages-archive-stage-{}-{}-{}",
                 std::process::id(),
-                chrono::Utc::now().timestamp_nanos_opt().unwrap()
+                chrono::Utc::now().timestamp_nanos_opt().unwrap(),
+                SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             fs::create_dir(&root).unwrap();
             Self(root)
