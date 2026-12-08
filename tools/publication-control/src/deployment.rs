@@ -3,6 +3,17 @@ use serde_json::Value;
 
 pub const REPOSITORY: &str = "the-omega-institute/trureturing-pages";
 const REPOSITORY_ID: u64 = 1333823910;
+pub const PUBLICATION_TIMEOUT_SECONDS: u64 = 25 * 60;
+pub const DEPLOY_JOB_MINUTES: i64 = 75;
+
+/// A new upload can precede its public metadata. Never retry writes or turn
+/// missing Pages deployment resources into evidence of continuing progress.
+pub fn retryable_read(method: &str, path: &str, status: Option<u16>) -> bool {
+    method == "GET"
+        && (status.is_none()
+            || matches!(status, Some(429 | 500 | 502 | 503 | 504))
+            || status == Some(404) && path.starts_with("actions/artifacts/"))
+}
 
 pub fn validate_artifact(value: &Value, artifact: u64, run: u64, sha: &str) -> Result<(), String> {
     if artifact == 0
@@ -116,6 +127,21 @@ pub fn progress(value: &Value) -> Result<Progress, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn delayed_upload_metadata_can_retry_without_replaying_publication_writes() {
+        assert!(retryable_read("GET", "actions/artifacts/42", Some(404)));
+        assert!(retryable_read("GET", "pages/deployments/a", Some(503)));
+        assert!(retryable_read("GET", "actions/artifacts/42", None));
+        for (method, path, status) in [
+            ("POST", "pages/deployments", None),
+            ("POST", "pages/deployments", Some(503)),
+            ("POST", "pages/deployments", Some(404)),
+            ("GET", "pages/deployments/a", Some(404)),
+            ("GET", "actions/artifacts/42", Some(403)),
+        ] {
+            assert!(!retryable_read(method, path, status));
+        }
+    }
     fn artifact() -> Value {
         json!({"id":42,"name":"github-pages","expired":false,"size_in_bytes":123,
             "workflow_run":{"id":7,"head_sha":"a".repeat(40),"head_branch":"dev",

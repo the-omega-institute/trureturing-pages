@@ -68,7 +68,8 @@ The final publisher receives the artifact ID returned by the existing
 public REST metadata and verifies its name, nonempty size, expiry, repository,
 workflow run, branch and source SHA before requesting an Actions OIDC token.
 It then uses the existing GitHub Pages deployment API and requires the service's
-explicit `succeed` status. It keeps a ten-minute publication bound and cancels
+explicit `succeed` status. It keeps a 25-minute publication bound for the measured
+2.6 GB site artifact and cancels
 pending work on timeout or an unknown status. GET requests have bounded retries;
 deployment creation is never retried after an ambiguous write response.
 `--verify-only` performs just the public artifact identity check.
