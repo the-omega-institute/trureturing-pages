@@ -49,6 +49,30 @@ fn existing_python_reviewed_cache_is_admitted_without_model_retranslation() {
 }
 
 #[test]
+fn generated_translation_projection_requires_the_exact_deployment_source() {
+    let value: Value = serde_json::from_str(include_str!("fixtures/reviewed.json")).unwrap();
+    let deployment = json!({"schema":"pages-deployment-manifest.v1",
+        "source_commit":value["source"]["source_commit"],
+        "release_digest":value["source"]["truth_release_digest"]});
+    assert_eq!(
+        c::project_for_deployment(&value["source"], &value["cache"], &deployment).unwrap(),
+        value["cache"]
+    );
+    for key in ["source_commit", "release_digest", "schema"] {
+        let mut changed = deployment.clone();
+        changed[key] = json!("foreign");
+        assert!(c::project_for_deployment(&value["source"], &value["cache"], &changed).is_err());
+    }
+    let mut source = value["source"].clone();
+    source["results"] = json!([]);
+    source["source_set_digest"] = json!(pages_translation_agent::hash(&json!([])).unwrap());
+    assert_eq!(
+        c::project_for_deployment(&source, &value["cache"], &deployment).unwrap(),
+        c::empty_cache()
+    );
+}
+
+#[test]
 fn formula_prose_and_numbered_modifiers_cannot_silently_change_meaning() {
     assert!(c::mask_candidate("sum-3 rectangles", "元素和为 3 的矩形").is_ok());
     assert!(c::mask_candidate("sum-3 rectangles", "元素和为 -3 的矩形").is_err());

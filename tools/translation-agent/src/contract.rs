@@ -346,6 +346,17 @@ pub fn validate_cache(cache: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub fn project_for_deployment(source: &Value, cache: &Value, deployment: &Value) -> Result<Value> {
+    validate_source(source)?;
+    ensure!(
+        deployment["schema"] == "pages-deployment-manifest.v1"
+            && source["truth_release_digest"] == deployment["release_digest"]
+            && source["source_commit"] == deployment["source_commit"],
+        "Translation source does not match the cached deployment"
+    );
+    admit(source, cache)
+}
+
 pub fn admit(source: &Value, cache: &Value) -> Result<Value> {
     validate_source(source)?;
     validate_cache(cache)?;

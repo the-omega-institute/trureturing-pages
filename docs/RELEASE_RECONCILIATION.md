@@ -395,6 +395,10 @@ On restore it verifies the complete inventory, Library/Atlas bindings, and the
 files are copied or deleted; generated artifacts keep their bytes and mtimes.
 If a changed source path was overwritten by a generator, or a new source would
 collide with generated content, restoration declines and the full build runs.
+The reviewed Chinese cache has an explicit projection path: Rust re-admits it
+against the saved English source bound to this exact cached deployment. Updating
+that projection preserves topology, layouts and archives even when generation
+previously removed translations for other sources from the shared cache.
 Corrupt output or stale history fails closed. The deployment manifest is rebound
 to the current Pages commit/tree. Version status and deployment freshness still
 run on every publication.

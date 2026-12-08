@@ -203,6 +203,31 @@ class GeneratedReuseTests(unittest.TestCase):
         self.write('site/conjectures.html', 'would overwrite generated research')
         self.assertFalse(self.restore()[0])
 
+    def test_reviewed_translation_change_reprojects_without_regenerating_the_site(self):
+        from lib.research_translations import ASSET_PATH, SOURCE_PATH, canonical, empty_cache
+        fixture = json.loads((incremental.ROOT / 'tools/translation-agent/tests/fixtures/reviewed.json').read_text())
+        deployment = json.loads((self.site / 'deployment-manifest.v1.json').read_text())
+        fixture['source'].update(source_commit=deployment['source_commit'], truth_release_digest=self.release)
+        self.write('site/' + ASSET_PATH, '{}')
+        (self.site / ASSET_PATH).parent.mkdir(parents=True, exist_ok=True)
+        (self.site / ASSET_PATH).write_bytes(canonical(empty_cache()) + b'\n')
+        (self.site / SOURCE_PATH).write_text(json.dumps(fixture['source']))
+        incremental.seal(self.site, self.manifest, self.repo)
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.site.rglob('*')
+                  if p.is_file() and p.relative_to(self.site).parts[0] in {'data', 'knowledge', 'research'}}
+        self.write('site/' + ASSET_PATH, json.dumps(fixture['cache']))
+        result, _ = self.restore()
+        self.assertTrue(result)
+        self.assertEqual(json.loads((self.site / ASSET_PATH).read_text()), fixture['cache'])
+        for path, expected in before.items():
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), expected)
+        fixture['source']['source_commit'] = 'f' * 40
+        (self.site / SOURCE_PATH).write_text(json.dumps(fixture['source']))
+        incremental.seal(self.site, self.manifest, self.repo)
+        self.write('site/' + ASSET_PATH, canonical(fixture['cache']).decode())
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.restore()
+
     def test_cache_tampering_is_rejected_before_overlay(self):
         self.write('site/open-math.html', 'new deck')
         (self.site / 'data/pages-atlas-view.v1.json').write_text('{}')
