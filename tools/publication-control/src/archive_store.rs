@@ -999,6 +999,13 @@ mod tests {
         )
         .unwrap();
         let object = fixture(&site, b"{\"snapshot\":1}\n");
+        let card = b"<details data-result-row><summary>Original result</summary></details>";
+        let card_path = format!(
+            "assets/result-cards/{}.html",
+            &public_inputs::digest(card)[7..]
+        );
+        fs::create_dir_all(site.join("assets/result-cards")).unwrap();
+        fs::write(site.join(&card_path), card).unwrap();
         fs::write(
             site.join("index.html"),
             b"<html><head></head><body>public page</body></html>",
@@ -1015,6 +1022,7 @@ mod tests {
         fs::write(site.join(MAP_PATH), locations.encode().unwrap()).unwrap();
         let public = temp.0.join("public");
         let report = stage(&site, &public).unwrap();
+        assert_eq!(fs::read(public.join(&card_path)).unwrap(), card);
         assert_eq!(report["external_archive_objects"], 1);
         assert!(
             fs::read_to_string(public.join("index.html"))

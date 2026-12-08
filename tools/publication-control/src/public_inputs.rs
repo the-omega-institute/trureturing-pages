@@ -256,20 +256,30 @@ pub fn prepare(
     Ok((result, catalog, compressed))
 }
 pub fn inject_html(raw: &[u8], path: &str) -> Result<Vec<u8>, String> {
+    if let Some(key) = path
+        .strip_prefix("assets/result-cards/")
+        .and_then(|name| name.strip_suffix(".html"))
+        && hex(key)
+    {
+        if digest(raw) != format!("sha256:{key}") {
+            return Err("immutable result card digest mismatch".into());
+        }
+        return Ok(raw.to_vec());
+    }
     let text = std::str::from_utf8(raw).map_err(|_| "invalid public HTML")?;
     let lower = text.to_ascii_lowercase();
-    let at = ["<head", "<html", "<!doctype"]
-        .iter()
-        .find_map(|tag| {
-            lower.match_indices(tag).find_map(|(start, _)| {
-                let next = lower.as_bytes().get(start + tag.len()).copied()?;
-                if !next.is_ascii_whitespace() && next != b'>' {
-                    return None;
-                }
-                lower[start..].find('>').map(|n| start + n + 1)
-            })
+    let at = ["<head", "<html", "<!doctype"].iter().find_map(|tag| {
+        lower.match_indices(tag).find_map(|(start, _)| {
+            let next = lower.as_bytes().get(start + tag.len()).copied()?;
+            if !next.is_ascii_whitespace() && next != b'>' {
+                return None;
+            }
+            lower[start..].find('>').map(|n| start + n + 1)
         })
-        .unwrap_or(0);
+    });
+    let Some(at) = at else {
+        return Ok(raw.to_vec());
+    };
     let prefix = "../".repeat(path.bytes().filter(|c| *c == b'/').count());
     let tag = format!(
         "<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>"
@@ -375,6 +385,14 @@ mod tests {
         verify_route(&site.0, &path).unwrap();
         assert!(verify_route(&site.0, &path.replace(&"a".repeat(64), &"c".repeat(64))).is_err());
         assert!(frozen("release/not-a-hash/node/example/index.html").is_none());
+    }
+    #[test]
+    fn immutable_result_cards_and_html_fragments_retain_their_exact_published_bytes() {
+        let raw = b"<details data-result-row><summary>Original result</summary></details>";
+        let path = format!("assets/result-cards/{}.html", &digest(raw)[7..]);
+        assert_eq!(inject_html(raw, &path).unwrap(), raw);
+        assert!(inject_html(b"changed", &path).is_err());
+        assert_eq!(inject_html(raw, "assets/fragment.html").unwrap(), raw);
     }
     #[test]
     fn implicit_html_heads_keep_the_doctype_and_run_transport_before_existing_scripts() {
