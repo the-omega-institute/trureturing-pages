@@ -7,6 +7,11 @@ for example, "two adjacent ones" becomes "相邻的两个一", without introduci
 The results provide field mappings and the complete original formulas and definitions for context.
 Use those definitions to disambiguate terminology and modifier order; translate only the strings keys,
 retaining their placeholders in the output.
+Keep clauses with placeholders in source order, including conjecture numbers before citations;
+do not move a conjecture number after an arXiv reference, section number or page number.
+Translate surname-derived adjectives such as Foatic as Foata 型, preserving the surname and
+translating its modifying role. When size is quantified by a positive integer, use 正整数规模;
+do not abbreviate it to the ambiguous 正规模.
 Joining hyphens in numbered modifiers such as rank-1 or order-812 do not make the numbers negative.
 Preserve genuine negative values and subtractions.
 Translate exposed English prose inside TeX text nodes, retaining all surrounding formula placeholders.
