@@ -2,6 +2,11 @@
 name = "pages-translation-agent"
 version = "0.1.0"
 edition = "2024"
+default-run = "pages-translation-agent"
+
+[[bin]]
+name = "pages-translation-project"
+path = "src/project_main.rs"
 
 [dependencies]
 anyhow = "1"

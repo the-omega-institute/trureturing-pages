@@ -118,8 +118,24 @@ def restore(site, manifest, digest, previous_url=None, root=ROOT):
     # to the normal producer path if such an input changes, including deletions.
     old_source = data['source_files']
     changed = {name for name in source.keys() | old_source.keys() if source.get(name) != old_source.get(name)}
+    projected = {}
     for name in changed:
         relative(name)
+        if name == 'assets/locales/research.zh-CN.v1.json' and name in source:
+            # Generation projects the shared cache onto this release's source.
+            # Reuse that exact Rust admission contract rather than copying a
+            # cache containing translations for other published sources.
+            frozen_source = site / 'assets/research-translation-source.v1.json'
+            if not frozen_source.exists():
+                return False
+            result = subprocess.run(['cargo', 'run', '--quiet', '--locked', '--manifest-path',
+                str(ROOT / 'tools/translation-agent/Cargo.toml'), '--bin', 'pages-translation-project'],
+                input=json.dumps({'source': reconcile.read_json(frozen_source.read_bytes()),
+                    'cache': reconcile.read_json((root / 'site' / name).read_bytes()),
+                    'deployment': reconcile.read_json((site / 'deployment-manifest.v1.json').read_bytes())}).encode(),
+                capture_output=True, check=True)
+            projected[name] = result.stdout
+            continue
         if name in old_source and data['files'].get(name) != old_source[name]:
             return False
         if name not in old_source and name in data['files']:
@@ -128,7 +144,10 @@ def restore(site, manifest, digest, previous_url=None, root=ROOT):
     reconcile.check_checkpoint(site, digest, previous_url)
     for name in sorted(changed):
         target = site / name
-        if name in source:
+        if name in projected:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(projected[name])
+        elif name in source:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / 'site' / name, target)
         else:
