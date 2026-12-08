@@ -223,6 +223,15 @@ and manifest. It downloads missing or changed inputs and retains its existing
 384 MiB network budget and complete browser assertions. This avoids downloading
 the unchanged history and Atlas details on every presentation review.
 
+When a presentation wake-up has no eligible release, Rust compares the prepared
+generation and source-file fingerprints with `data/pages-render-inputs.v1.json`,
+bound to the served deployment manifest. Identical inputs report
+`unchanged-render-inputs` and skip the deploy job before restoring the full
+generated cache or building/uploading a site. Changed inputs still refresh;
+an absent proof bootstraps it once through a normal refresh. Malformed or
+unavailable evidence fails rather than claiming no change. Explicit
+`rebuild_current=true` remains a forced recovery operation.
+
 The report consumer retries transient metadata-read disconnects, timeouts and
 GitHub 500/502/503/504 responses up to three total attempts, with one- and
 two-second delays. Authorization, missing-input, validation and malformed

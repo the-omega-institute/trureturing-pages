@@ -91,6 +91,10 @@ def seal(site, manifest, root=ROOT):
     build_key, source = inputs(root)
     deployment = reconcile.read_json((site / 'deployment-manifest.v1.json').read_bytes())
     reconcile.check_checkpoint(site, deployment['release_digest'])
+    result = subprocess.run([native_archive_binary(), 'input-proof'], input=json.dumps({
+        'inputs': {'build_key': build_key, 'source_files': source}, 'manifest': deployment}).encode(),
+        capture_output=True, check=True)
+    (site / 'data/pages-render-inputs.v1.json').write_bytes(result.stdout)
     data = {'schema': SCHEMA, 'build_key': build_key, 'release_digest': deployment['release_digest'],
             'source_files': source, 'files': inventory(site)}
     manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +143,7 @@ def restore(site, manifest, digest, previous_url=None, root=ROOT):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['key', 'seal', 'restore'])
+    parser.add_argument('command', choices=['key', 'seal', 'restore', 'refresh-needed'])
     parser.add_argument('--site', type=Path, default=Path('_site'))
     parser.add_argument('--manifest', type=Path, default=Path('_pages_cache/manifest.json'))
     parser.add_argument('--digest')
@@ -149,6 +153,15 @@ def main(argv=None):
     if args.command == 'key':
         key, _ = inputs()
         output = f'build_key={key}\n'
+    elif args.command == 'refresh-needed':
+        key, source = inputs()
+        result = subprocess.run([native_archive_binary(), 'refresh-needed'], input=json.dumps(
+            {'build_key': key, 'source_files': source}).encode(), capture_output=True, check=True)
+        decision = json.loads(result.stdout)
+        print(json.dumps(decision))
+        output = f"refresh-needed={str(decision['refresh_needed']).lower()}\n"
+        if not decision['refresh_needed']:
+            output += 'should_build=false\n'
     elif args.command == 'seal':
         data = seal(args.site, args.manifest)
         output = f"sealed_files={len(data['files'])}\n"

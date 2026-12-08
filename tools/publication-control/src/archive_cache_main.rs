@@ -1,4 +1,4 @@
-use pages_publication_control::{archive_cache, build_inputs, timeline};
+use pages_publication_control::{archive_cache, build_inputs, refresh, timeline};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -28,7 +28,9 @@ fn run() -> Result<(), String> {
                 None => std::process::exit(3),
             }
         }
-        Some("append-timeline" | "generation-paths") if args.len() == 2 => {
+        Some("append-timeline" | "generation-paths" | "refresh-needed" | "input-proof")
+            if args.len() == 2 =>
+        {
             let mut raw = vec![];
             std::io::stdin()
                 .take(512 * 1024 * 1024 + 1)
@@ -40,10 +42,11 @@ fn run() -> Result<(), String> {
             let value = serde_json::from_slice(&raw).map_err(|_| "invalid timeline input")?;
             println!(
                 "{}",
-                if args[1] == "append-timeline" {
-                    timeline::append(&value)?
-                } else {
-                    build_inputs::generation_paths(&value)?
+                match args[1].as_str() {
+                    "append-timeline" => timeline::append(&value)?,
+                    "generation-paths" => build_inputs::generation_paths(&value)?,
+                    "refresh-needed" => refresh::observe(&value)?,
+                    _ => refresh::proof(&value["inputs"], &value["manifest"])?,
                 }
             );
         }

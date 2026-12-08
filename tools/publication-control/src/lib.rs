@@ -11,6 +11,7 @@ pub const PAGES_INDEX_CACHE_SECONDS: u32 = 600;
 pub mod deployment;
 pub mod health;
 pub mod publication_queue;
+pub mod refresh;
 pub mod release_inventory;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};

@@ -143,6 +143,11 @@ jobs:
             if [[ "$(jq -r '.refresh_current' <<< "$decision")" == 'false' ]]; then
               exit 0
             fi
+            refresh="$(python -m lib.pages_incremental refresh-needed --github-output "$GITHUB_OUTPUT")"
+            printf '%s\n' "$refresh" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$refresh" == *'refresh-needed=false'* ]]; then
+              exit 0
+            fi
             requested+=(--rebuild-current)
           elif [[ "$RECONCILE" != 'true' ]]; then
             if [[ "$REQUESTED_DIGEST" == 'mock' ]]; then
