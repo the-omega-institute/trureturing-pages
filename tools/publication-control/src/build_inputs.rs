@@ -13,7 +13,8 @@ pub fn generation_paths(input: &Value) -> Result<Value, String> {
         let runtime = path.starts_with("tools/translation-agent/")
             || matches!(
                 path,
-                "tools/publication-control/src/health.rs"
+                "tools/build_reading_preview.py"
+                    | "tools/publication-control/src/health.rs"
                     | "tools/publication-control/src/pipeline_health_main.rs"
                     | "tools/publication-control/src/main.rs"
                     | "tools/publication-control/src/deploy_main.rs"
