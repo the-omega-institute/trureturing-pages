@@ -41,7 +41,7 @@ class MillenniumTests(unittest.TestCase):
         self.assertIn('conjectures.html', html)
         loader = (ROOT / 'site/assets/living-library.js').read_text()
         self.assertIn('mountMillenniumEntry', loader)
-        self.assertIn('import "./living-library-release.js";', loader)
+        self.assertRegex(loader, r'import "\./living-library-release\.js(?:\?[^"\n]+)?";')
 
 if __name__ == '__main__':
     unittest.main()
