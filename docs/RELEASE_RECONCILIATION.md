@@ -427,6 +427,11 @@ objects are reused after exact Git-blob and SHA-256 checks. Pushes never force a
 update or delete old objects. A completed batch remains recoverable if the next
 batch or the final Pages deployment fails.
 
+When the small root index changes, the publisher retains the verified bytes it
+already read and seeds that one old blob into the final temporary batch. Git can
+then use it as a thin-pack delta base without lazy-fetching history blobs. The
+index remains bounded at 4 MiB; a retry reuses objects from completed batches.
+
 The reference's `archive-index.v1.json` binds each object to its stable commit,
 Git blob, SHA-256 and byte count. The public site carries
 `data/pages-archive-locations.v1.json`; readers resolve canonical history paths to

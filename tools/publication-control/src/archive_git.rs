@@ -205,6 +205,26 @@ impl Batch {
         }
         Ok(sha)
     }
+    pub fn write_index(
+        &self,
+        raw: &[u8],
+        previous: Option<(&str, &[u8])>,
+    ) -> Result<String, String> {
+        if raw.len() as u64 > crate::archive_store::MAP_CAP {
+            return Err("archive index exceeds bound".into());
+        }
+        if let Some((expected, previous)) = previous {
+            if previous.len() as u64 > crate::archive_store::MAP_CAP
+                || git_blob(previous) != expected
+            {
+                return Err("previous archive index failed verification".into());
+            }
+            // Git can use the replaced root index as a thin-pack delta base.
+            // Reuse its already verified bytes; keep history blobs unfetched.
+            self.write_blob(previous)?;
+        }
+        self.write_blob(raw)
+    }
     fn tree(&self, entries: &[(String, &str, String)]) -> Result<String, String> {
         let mut raw = vec![];
         for (name, kind, sha) in entries {
@@ -315,6 +335,9 @@ mod tests {
         let first = Batch::new(&remote, None, "test-token").unwrap();
         let old = first.write_blob(b"old immutable bytes").unwrap();
         let mut files = BTreeMap::from([("data/library/old.json".into(), old.clone())]);
+        let index = b"verified archive index entry\n".repeat(4096);
+        let old_index = first.write_index(&index, None).unwrap();
+        files.insert("archive-index.v1.json".into(), old_index.clone());
         let head = first
             .push(None, &files, reference, "first archive batch")
             .unwrap();
@@ -331,6 +354,37 @@ mod tests {
         let advanced = second
             .push(Some(&head), &files, reference, "second archive batch")
             .unwrap();
+        drop(second);
+        let third = Batch::new(&remote, Some(&advanced), "test-token").unwrap();
+        assert!(third.run(&["cat-file", "-e", &old_index], None).is_err());
+        assert!(
+            third
+                .write_index(b"new index", Some((&old_index, b"corrupt")))
+                .is_err()
+        );
+        let mut updated_index = index.clone();
+        updated_index.extend_from_slice(b"one newly verified archive entry\n");
+        let updated_blob = third
+            .write_index(&updated_index, Some((&old_index, &index)))
+            .unwrap();
+        assert!(third.run(&["cat-file", "-e", &old_index], None).is_ok());
+        assert!(third.run(&["cat-file", "-e", &old], None).is_err());
+        files.insert("archive-index.v1.json".into(), updated_blob);
+        let advanced = third
+            .push(
+                Some(&advanced),
+                &files,
+                reference,
+                "update the verified archive index",
+            )
+            .unwrap();
+        let served_index = Command::new("git")
+            .arg("-C")
+            .arg(&origin)
+            .args(["show", &format!("{advanced}:archive-index.v1.json")])
+            .output()
+            .unwrap();
+        assert_eq!(served_index.stdout, updated_index);
         let kept = Command::new("git")
             .arg("-C")
             .arg(&origin)
