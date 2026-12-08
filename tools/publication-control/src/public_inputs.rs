@@ -257,10 +257,19 @@ pub fn prepare(
 }
 pub fn inject_html(raw: &[u8], path: &str) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(raw).map_err(|_| "invalid public HTML")?;
-    let at = text
-        .find("<head")
-        .and_then(|start| text[start..].find('>').map(|n| start + n + 1))
-        .ok_or("public HTML head missing")?;
+    let lower = text.to_ascii_lowercase();
+    let at = ["<head", "<html", "<!doctype"]
+        .iter()
+        .find_map(|tag| {
+            lower.match_indices(tag).find_map(|(start, _)| {
+                let next = lower.as_bytes().get(start + tag.len()).copied()?;
+                if !next.is_ascii_whitespace() && next != b'>' {
+                    return None;
+                }
+                lower[start..].find('>').map(|n| start + n + 1)
+            })
+        })
+        .unwrap_or(0);
     let prefix = "../".repeat(path.bytes().filter(|c| *c == b'/').count());
     let tag = format!(
         "<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>"
@@ -366,6 +375,17 @@ mod tests {
         verify_route(&site.0, &path).unwrap();
         assert!(verify_route(&site.0, &path.replace(&"a".repeat(64), &"c".repeat(64))).is_err());
         assert!(frozen("release/not-a-hash/node/example/index.html").is_none());
+    }
+    #[test]
+    fn implicit_html_heads_keep_the_doctype_and_run_transport_before_existing_scripts() {
+        for raw in [b"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><script>fetch('data/a.json')</script>".as_slice(),
+            b"<!DOCTYPE HTML><meta charset=\"utf-8\"><script>fetch('data/a.json')</script>",
+            b"<HTML><HEAD><script>fetch('data/a.json')</script></HEAD></HTML>"] {
+            let staged=String::from_utf8(inject_html(raw,"trureturing-upload/index.html").unwrap()).unwrap();
+            if raw.starts_with(b"<!") { assert!(staged.starts_with(std::str::from_utf8(&raw[..15]).unwrap())); }
+            assert!(staged.find("public-input-fetch.js").unwrap()<staged.find("fetch('data/a.json')").unwrap());
+            assert!(staged.contains("../assets/public-input-fetch.js"));
+        }
     }
     #[test]
     fn routing_rejects_foreign_paths_and_html_transport_does_not_change_the_source() {
