@@ -403,10 +403,47 @@ Corrupt output or stale history fails closed. The deployment manifest is rebound
 to the current Pages commit/tree. Version status and deployment freshness still
 run on every publication.
 
-The completed site is saved **before** upload/deployment, so a publication retry
-can skip bundle acquisition, source checkout, projection, topology, and Library
-generation. GitHub Pages still receives a complete site artifact: this optimizes
-our generation, not GitHub's upload/synchronization API.
+The completed site is saved **before** archive publication and Pages deployment,
+so a publication retry can skip bundle acquisition, source checkout, projection,
+topology, and Library generation. The complete checkpoint retains every original
+history object. GitHub Pages receives a complete, smaller public artifact after
+immutable history has been published separately.
+
+### Incremental immutable archive publication
+
+[GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+require a published site no larger than 1 GB and limit deployment to ten minutes.
+The December archive had grown beyond that site limit; extending the publisher's
+polling timeout cannot extend GitHub's service limit. The Rust archive publisher
+checks the public site's byte count before writing remote objects and enforces
+the 1,000,000,000-byte limit before upload.
+
+Content-addressed Library and Architecture objects are appended to the isolated
+`refs/notes/pages-archives` Git reference in this repository. Ordinary development
+branch fetches do not fetch this reference or its blobs. Each push contains at
+most 32 new objects and 256 MiB of original bytes; a temporary bare, shallow
+`blob:none` partial clone holds only that batch and is removed after use. Existing
+objects are reused after exact Git-blob and SHA-256 checks. Pushes never force an
+update or delete old objects. A completed batch remains recoverable if the next
+batch or the final Pages deployment fails.
+
+The reference's `archive-index.v1.json` binds each object to its stable commit,
+Git blob, SHA-256 and byte count. The public site carries
+`data/pages-archive-locations.v1.json`; readers resolve canonical history paths to
+credential-free, CORS-enabled `raw.githubusercontent.com` URLs at those commits.
+Canonical index paths, original compressed bytes, content digests, schema checks,
+source identity and release bindings remain unchanged. The map is a transport
+adapter, not a replacement history or receipt authority.
+
+After archive publication, `pages-archive-store stage` verifies that every
+omitted history object has a matching published location and stages the remaining
+public files outside `_site`. It retains the complete `_site` for checkpoint
+validation and recovery. Initial backfill can use the manual
+`archive-bootstrap.yml` workflow, which restores an existing complete production
+cache and publishes only missing objects without deploying Pages. Both workflows
+use the existing repository token; no new credential or upstream output is
+required. Bootstrap and normal publication should run sequentially; a stale
+concurrent writer fails closed rather than overwriting the archive reference.
 
 Metadata planning and status observations share an immutable ancestry cache,
 persisted between workflow runs and passed from preparation to deployment.

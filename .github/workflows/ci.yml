@@ -113,6 +113,7 @@ jobs:
           node --test tests/js/atlas-changes.test.mjs
           node --test tests/research-workbench.test.mjs
           node --test tests/js/architecture.test.mjs
+          node --test tests/js/archive-fetch.test.mjs
           node --test tests/js/evolution.test.mjs
           node --test tests/js/version-status.test.mjs
           node tests/js/concept-lens.test.js

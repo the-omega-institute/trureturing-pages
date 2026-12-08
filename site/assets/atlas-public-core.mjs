@@ -8,7 +8,7 @@ import {
   forceZ,
 } from "./vendor/d3-force-3d.mjs";
 import "./graph-relations.js";
-import { mathematicalArchitecture } from "./architecture-core.mjs?v=lean-admission-v2";
+import { mathematicalArchitecture } from "./architecture-core.mjs?v=archive-storage-v1";
 import { researchScope } from "./atlas-research-core.mjs";
 import { structuralScaffold } from "./atlas-visual-core.mjs";
 import { supportedLean, ADMISSION_SCHEMA } from "./atlas-admission.mjs?v=lean-admission-v2";

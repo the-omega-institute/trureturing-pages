@@ -1,6 +1,9 @@
+import base64
 import gzip
 from hashlib import sha256
 import io
+import json
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +17,27 @@ class Response(io.BytesIO):
 
 
 class ReadingPreviewTransportTests(unittest.TestCase):
+    def test_native_archive_transport_preserves_gzip_and_counts_all_network_bytes(self):
+        artifact = gzip.compress(b'{"immutable":"snapshot"}')
+        path = 'data/library/' + sha256(artifact).hexdigest() + '.json.gz'
+        transferred = len(artifact) + 1234
+        def response(count):
+            return SimpleNamespace(stdout=json.dumps({
+                'payload_base64': base64.b64encode(artifact).decode(),
+                'network_bytes': count,
+            }).encode())
+        with patch.object(preview, 'native_archive_binary', return_value='/tmp/pages-archive-cache'), \
+             patch.object(preview.subprocess, 'run', return_value=response(transferred)) as request:
+            self.assertEqual(preview.download(path), (artifact, transferred))
+            self.assertEqual(request.call_args.args[0], [
+                '/tmp/pages-archive-store', 'fetch-report', preview.BASE, path])
+        for invalid in (len(artifact) - 1, preview.MAX_TRANSFER_BYTES + 1, True):
+            with self.subTest(network_bytes=invalid), \
+                 patch.object(preview, 'native_archive_binary', return_value='/tmp/pages-archive-cache'), \
+                 patch.object(preview.subprocess, 'run', return_value=response(invalid)):
+                with self.assertRaisesRegex(ValueError, 'Preview input budget exceeded'):
+                    preview.download(path)
+
     def test_requests_compression_and_restores_exact_artifact_bytes(self):
         artifact = b'{"graph":"' + b'x' * 10000 + b'"}\n'
         transport = gzip.compress(artifact)

@@ -1,4 +1,4 @@
-import "./living-library-release.js";
+import "./living-library-release.js?v=archive-storage-v1";
 
 const home = document.querySelector('.research-home');
 if (home?.hasAttribute('data-curated-home')) {

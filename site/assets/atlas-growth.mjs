@@ -1,4 +1,4 @@
-import {loadLibrary} from './library-core.mjs';
+import {loadLibrary} from './library-core.mjs?v=archive-storage-v1';
 import {t, ready} from './i18n.mjs';
 
 const el = (tag, text) => {

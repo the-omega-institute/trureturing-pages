@@ -249,7 +249,7 @@ def node_page(
 <script defer src="{root}assets/vendor/d3.min.js"></script>
 <script defer src="{root}assets/graph-relations.js"></script>
 <script defer src="{root}assets/relation-map.js"></script>
-<script defer src="{root}assets/knowledge-page.js"></script><script type="module" src="{root}assets/living-library.js"></script><link rel="stylesheet" href="{root}assets/living-library.css"></head>
+<script defer src="{root}assets/knowledge-page.js"></script><script type="module" src="{root}assets/living-library.js?v=archive-storage-v1"></script><link rel="stylesheet" href="{root}assets/living-library.css"></head>
 <body class="knowledge-node-page site-themed" data-site-root="{root}" data-node-id="{esc(node_id)}" data-relations-url="{esc(relations_url)}" data-relations-digest="{esc(relation_digest)}" data-release-digest="{esc(snap['release'])}">{site_header(root)}{banner}
 <main class="knowledge-main knowledge-layout">
 <aside class="knowledge-toc"><a class="toc-back" href="{index}">All concepts</a><p class="eyebrow">CONCEPT WIKI</p>

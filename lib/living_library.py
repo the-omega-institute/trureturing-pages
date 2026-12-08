@@ -45,7 +45,7 @@ def native_archive_binary():
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--no-deps',
         '--format-version', '1', '--manifest-path', str(manifest)]))
     subprocess.run(['cargo', 'build', '--quiet', '--locked', '--manifest-path', str(manifest),
-                    '--bin', 'pages-archive-cache'], check=True)
+                    '--bin', 'pages-archive-cache', '--bin', 'pages-archive-store'], check=True)
     return str(Path(metadata['target_directory']) / 'debug/pages-archive-cache')
 
 
@@ -250,6 +250,13 @@ def read_remote(base: str, path: str, optional=False) -> bytes | None:
             return cached.stdout
         if cached.returncode != 3:
             raise ValueError(cached.stderr.decode(errors='replace'))
+    if (base.rstrip('/') == 'https://www.trureturing.org'
+            and re.fullmatch(r'data/library/[a-f0-9]{64}\.json(?:\.gz)?', path)):
+        result = subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
+            'fetch', base.rstrip('/') + '/', path], capture_output=True)
+        if result.returncode == 0:
+            return result.stdout
+        raise ValueError(result.stderr.decode(errors='replace'))
     for attempt in range(3):
         try:
             request = Request(url, headers={"User-Agent": REMOTE_USER_AGENT})
@@ -278,7 +285,7 @@ def page_shell(title: str, root: str, body: str, active="Research", appearance=N
         critical += f'<link rel="stylesheet" href="{root}assets/research-editorial.css">'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{color}"><title>{esc(title)} | trureturing</title>{critical}
 <link rel="stylesheet" href="{root}assets/site-theme.css"><link rel="stylesheet" href="{root}assets/relation-map.css"><link rel="stylesheet" href="{root}assets/vendor/katex/katex.min.css"><link rel="stylesheet" href="{root}assets/living-library.css">
-<script defer src="{root}assets/vendor/lucide.min.js"></script><script defer src="{root}assets/vendor/d3.min.js"></script><script defer src="{root}assets/vendor/katex/katex.min.js"></script><script defer src="{root}assets/graph-relations.js"></script><script defer src="{root}assets/relation-map.js"></script><script type="module" src="{root}assets/living-library.js"></script></head><body class="site-themed living-page{theme}" data-site-root="{root}">{site_header(root, active)}{body}<footer class="site-footer">TRURETURING / LIVING MATHEMATICS <a href="{root}dag.html">Analysis console</a></footer></body></html>'''
+<script defer src="{root}assets/vendor/lucide.min.js"></script><script defer src="{root}assets/vendor/d3.min.js"></script><script defer src="{root}assets/vendor/katex/katex.min.js"></script><script defer src="{root}assets/graph-relations.js"></script><script defer src="{root}assets/relation-map.js"></script><script type="module" src="{root}assets/living-library.js?v=archive-storage-v1"></script></head><body class="site-themed living-page{theme}" data-site-root="{root}">{site_header(root, active)}{body}<footer class="site-footer">TRURETURING / LIVING MATHEMATICS <a href="{root}dag.html">Analysis console</a></footer></body></html>'''
 
 
 def render_research(snapshot: dict, output: Path, entry: dict):

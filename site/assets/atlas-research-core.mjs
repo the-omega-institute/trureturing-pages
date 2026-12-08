@@ -1,4 +1,4 @@
-import { loadLibrary } from "./library-core.mjs";
+import { loadLibrary } from "./library-core.mjs?v=archive-storage-v1";
 
 export function researchIndex(model, snapshot, graphDigest, source) {
   if (

@@ -1,10 +1,12 @@
 """Generate a PR-only preview from verified public release data. Never deploy."""
 import argparse
+import base64
 import gzip
 from hashlib import sha256
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -33,6 +35,16 @@ def download(path):
     # Python's default ``Python-urllib`` user agent. Identify this bounded
     # read-only preview client explicitly so immutable public artifacts remain
     # fetchable after the redirect.
+    if re.fullmatch(r'data/(?:architecture|library)/[a-f0-9]{64}\.json(?:\.gz)?',path):
+        result=subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
+            'fetch-report',BASE,path],capture_output=True,check=True)
+        report=json.loads(result.stdout)
+        raw=base64.b64decode(report['payload_base64'],validate=True)
+        transferred=report['network_bytes']
+        if type(transferred) is not int or transferred < len(raw) or transferred > MAX_TRANSFER_BYTES:
+            raise ValueError('Preview input budget exceeded: '+path)
+        if len(raw)>MAX_FILE_BYTES:raise ValueError('Preview expanded artifact budget exceeded: '+path)
+        return raw,transferred
     request=Request(urljoin(BASE,path),headers={
         'Accept-Encoding': 'gzip',
         'User-Agent': 'trureturing-pages-preview/1.0',

@@ -1,4 +1,5 @@
-import { sha256 } from "./architecture-core.mjs";
+import { sha256 } from "./architecture-core.mjs?v=archive-storage-v1";
+import { archiveFetch } from "./archive-fetch.mjs?v=archive-storage-v1";
 
 const digest = /^sha256:[a-f0-9]{64}$/;
 export async function verifiedJSON(base, entry) {
@@ -10,7 +11,7 @@ export async function verifiedJSON(base, entry) {
     ].includes(entry.path)
   )
     throw new Error("Invalid Library artifact coordinate.");
-  const response = await fetch(new URL(entry.path, base));
+  const response = await archiveFetch(base, entry.path);
   if (!response.ok) throw new Error(`Library artifact HTTP ${response.status}`);
   const bytes = await response.arrayBuffer();
   const hash =

@@ -184,7 +184,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if started.elapsed() >= Duration::from_secs(deployment::PUBLICATION_TIMEOUT_SECONDS) {
             let _ = api.call(Method::POST, &format!("{path}/cancel"), None);
-            return Err("Pages deployment exceeded 25-minute publication bound".into());
+            return Err("Pages deployment exceeded ten-minute publication bound".into());
         }
         std::thread::sleep(Duration::from_secs(5));
     }

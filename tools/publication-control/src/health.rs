@@ -477,7 +477,7 @@ pub fn publication_transition(
         .ok_or("no eligible pending release for observed gap")?;
     let progress_start = date(&deployment["deployed_at"])?.max(oldest);
     let active_minutes = crate::deployment::DEPLOY_JOB_MINUTES + 30;
-    let progress_minutes = active_minutes + 15;
+    let progress_minutes = active_minutes + 10;
     if !recent(
         &json!(progress_start.to_rfc3339()),
         now,
@@ -843,17 +843,17 @@ mod tests {
         assert_eq!(report["publication_transition"]["run_attempt"], 2);
         assert_eq!(
             report["publication_transition"]["expires_at"],
-            "2026-12-02T15:55:00+00:00"
+            "2026-12-02T15:30:00+00:00"
         );
     }
     #[test]
-    fn measured_long_publications_keep_the_workflow_deadline_and_still_expire() {
-        let within: DateTime<Utc> = "2026-12-02T15:35:00Z".parse().unwrap();
+    fn active_publications_keep_the_workflow_deadline_and_still_expire() {
+        let within: DateTime<Utc> = "2026-12-02T15:25:00Z".parse().unwrap();
         assert_eq!(
             publication_transition(&mut active(), &gap(), &deployed(), within).unwrap()["recovering"],
             true
         );
-        let expired: DateTime<Utc> = "2026-12-02T15:56:00Z".parse().unwrap();
+        let expired: DateTime<Utc> = "2026-12-02T15:31:00Z".parse().unwrap();
         assert_eq!(
             publication_transition(&mut active(), &gap(), &deployed(), expired).unwrap()["recovering"],
             false
@@ -898,7 +898,7 @@ mod tests {
     #[test]
     fn old_deployments_stale_or_invalid_observations_and_foreign_jobs_never_defer_alerts() {
         let mut old = deployed();
-        let stale_start = now() - Duration::minutes(crate::deployment::DEPLOY_JOB_MINUTES + 46);
+        let stale_start = now() - Duration::minutes(crate::deployment::DEPLOY_JOB_MINUTES + 41);
         old["deployed_at"] = json!((stale_start - Duration::minutes(1)).to_rfc3339());
         let mut stale_gap = gap();
         stale_gap["releases"][1]["published_at"] = json!(stale_start.to_rfc3339());

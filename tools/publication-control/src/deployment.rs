@@ -3,8 +3,8 @@ use serde_json::Value;
 
 pub const REPOSITORY: &str = "the-omega-institute/trureturing-pages";
 const REPOSITORY_ID: u64 = 1333823910;
-pub const PUBLICATION_TIMEOUT_SECONDS: u64 = 25 * 60;
-pub const DEPLOY_JOB_MINUTES: i64 = 75;
+pub const PUBLICATION_TIMEOUT_SECONDS: u64 = 10 * 60;
+pub const DEPLOY_JOB_MINUTES: i64 = 50;
 
 /// A new upload can precede its public metadata. Never retry writes or turn
 /// missing Pages deployment resources into evidence of continuing progress.

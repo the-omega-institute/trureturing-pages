@@ -57,6 +57,10 @@ pub fn fetch(base: &str, path: &str) -> Result<Value, String> {
     {
         return response(200, &raw).map_err(|_| "cached architecture body is invalid".into());
     }
+    if base == "https://www.trureturing.org/" && path != "data/architecture-history.v1.json" {
+        let raw = crate::archive_store::fetch_public(base, path)?;
+        return response(200, &raw).map_err(|_| "archive architecture body is invalid".into());
+    }
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())

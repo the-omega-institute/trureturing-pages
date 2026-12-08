@@ -10,7 +10,7 @@ import {
   loadHistory,
   snapshotFromGraph,
   sha256,
-} from "./architecture-core.mjs";
+} from "./architecture-core.mjs?v=archive-storage-v1";
 import {
   metricFacts,
   domainDistribution,
@@ -23,7 +23,7 @@ import {
   lineageIds,
 } from "./evolution-core.mjs";
 import { mountEvolution } from "./evolution-map.js";
-import { loadLibrary } from "./library-core.mjs";
+import { loadLibrary } from "./library-core.mjs?v=archive-storage-v1";
 
 const $ = (s) => document.querySelector(s),
   initial = new URLSearchParams(location.hash.slice(1));

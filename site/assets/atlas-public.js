@@ -1,5 +1,5 @@
 import { reconcileRenderGraph } from "./atlas-render-state.mjs";
-import {installGrowth} from "./atlas-growth.mjs";
+import {installGrowth} from "./atlas-growth.mjs?v=archive-storage-v1";
 import { fitOverview } from "./atlas-camera.mjs";
 import { reuseBands } from "./atlas-reuse.mjs";
 import { flowParents, flowLineages, readFlowLayout } from "./atlas-flow-layout.mjs";
@@ -24,13 +24,13 @@ import {
   rankedNodes,
   snapshotFromGraph,
   loadHistory,
-} from "./architecture-core.mjs?v=lean-admission-v2";
+} from "./architecture-core.mjs?v=archive-storage-v1";
 import {
   metricFacts,
   domainDistribution,
   evolutionPanel,
 } from "./architecture-ui.mjs";
-import { loadResearch } from "./atlas-research-core.mjs";
+import { loadResearch } from "./atlas-research-core.mjs?v=archive-storage-v1";
 import { appendRecentResults } from "./atlas-results.mjs";
 import { loadStartup } from "./atlas-startup.mjs?v=strict-omega-v1";
 import {

@@ -25,6 +25,9 @@ pub fn generation_paths(input: &Value) -> Result<Value, String> {
                     | "tools/publication-control/src/release_inventory_main.rs"
                     | "tools/publication-control/src/publication_queue.rs"
                     | "tools/publication-control/src/publication_queue_main.rs"
+                    | "tools/publication-control/src/archive_store.rs"
+                    | "tools/publication-control/src/archive_store_main.rs"
+                    | "tools/publication-control/src/archive_git.rs"
             );
         if !runtime {
             paths.push(value.clone());

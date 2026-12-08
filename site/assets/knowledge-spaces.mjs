@@ -1,5 +1,5 @@
 import {loadStartup} from './atlas-startup.mjs';
-import {analyzeArchitecture} from './architecture-core.mjs';
+import {analyzeArchitecture} from './architecture-core.mjs?v=archive-storage-v1';
 import {loadCatalog, projectSpace, readRoute, routeSearch, safeLink} from './knowledge-spaces-core.mjs';
 
 const $ = id => document.getElementById(id);

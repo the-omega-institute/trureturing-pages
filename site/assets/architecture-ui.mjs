@@ -1,4 +1,4 @@
-import { METRICS, trajectory } from "./architecture-core.mjs";
+import { METRICS, trajectory } from "./architecture-core.mjs?v=archive-storage-v1";
 
 const el = (tag, className, text) => {
   const item = document.createElement(tag);
