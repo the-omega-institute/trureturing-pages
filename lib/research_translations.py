@@ -31,7 +31,7 @@ HASH = re.compile(r'sha256:[a-f0-9]{64}\Z')
 PLACEHOLDER = re.compile(r'__LITERAL_[a-f0-9]{12}_\d+__')
 NUMBERED_TERMS = frozenset(('arity base bound by case characteristic class codimension color colour '
     'degree depth dimension height index length level mod modulo multiplicity non order period phase '
-    'rank revision size spin stage step sum tier token type version weight width').split())
+    'rank revision size span spin stage step sum tier token type version weight width').split())
 WORD_BEFORE = re.compile(r'(?<![A-Za-z\\])([A-Za-z]+)\Z')
 MATH_TEXT = re.compile(r'\\text\{([^{}]*)\}')
 MATH_PROSE = re.compile(r'\b(?:for|if|and|or|is|are|even|odd|distinct|otherwise|such|when|with|where)\b', re.I)
