@@ -11,6 +11,8 @@ Keep clauses with placeholders in source order. If a conjecture number precedes 
 the source, keep it before the arXiv reference, section number and page number in Chinese.
 Translate the exposed Foata-derived adjective Foatic as Foata 型, retaining the surname Foata.
 When size is quantified by a positive integer, use 正整数规模; do not abbreviate it to 正规模.
+In combinatorial counting, distinguish ordered integer compositions (有序整数合成) from integer
+partitions (整数分拆); preserve the order of parts when the source counts compositions.
 Joining hyphens in numbered modifiers such as rank-1 or order-812 do not make the numbers negative.
 Preserve genuine negative values and subtractions.
 Translate exposed English prose inside TeX text nodes, retaining all surrounding formula placeholders.
