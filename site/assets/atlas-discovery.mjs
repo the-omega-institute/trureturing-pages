@@ -15,6 +15,9 @@ export function sourceUrl(node, source) {
 }
 
 export function viewHash(state) {
+  // Legacy Spaces opens the unfiltered dependency view at the canonical home URL.
+  if (!state.selected && !state.family && !state.component && !state.bundle &&
+      !state.branch && !state.reuseFocus && state.palette !== "reuse") return "";
   const params = new URLSearchParams();
   if (state.selected) {
     params.set("node", state.selected);

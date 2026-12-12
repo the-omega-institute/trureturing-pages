@@ -37,6 +37,7 @@ test("Share URLs round trip relationship scope, tab and mode", () => {
   assert.deepEqual(Object.fromEntries(new URLSearchParams(hash.slice(1))),
     {node:fibonacci, mode:"dependency", depth:"2", types:"", tab:"connections", context:"1", metric:"reach"});
   assert.equal(viewHash({mode:"theory"}), "");
+  assert.equal(viewHash({mode:"dependency",metric:"reach"}), "");
 });
 
 test("the default DAG retains every module and import, including independent components and isolated nodes", () => {
