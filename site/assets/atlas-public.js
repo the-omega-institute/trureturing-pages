@@ -1,5 +1,6 @@
+import { fibonacci, hasFormula, sourceUrl, viewHash, searchIndex, findModules, queryTerms } from "./atlas-discovery.mjs";
 import { reconcileRenderGraph } from "./atlas-render-state.mjs";
-import {installGrowth} from "./atlas-growth.mjs?v=archive-storage-v1";
+import {installGrowth} from "./atlas-growth.mjs?v=compare-v1";
 import { fitOverview } from "./atlas-camera.mjs";
 import { reuseBands } from "./atlas-reuse.mjs";
 import { flowParents, flowLineages, readFlowLayout } from "./atlas-flow-layout.mjs";
@@ -13,7 +14,6 @@ import {
   endpoint,
   familyFor,
   neighborhood,
-  searchNodes,
   title,
   viewFor,
   architectureLayout,
@@ -58,6 +58,7 @@ const state = {
   branches: null,
   branch: null,
   reuseFocus: null,
+  palette: "fields",
   reuseBands: [],
   flowPrimary: null,
   renderData: null,
@@ -176,6 +177,30 @@ function renderGraphLegend() {
     }
     root.append(roles); return;
   }
+  const switcher = el("div", "palette-switch");
+  for (const [value, label] of [["fields","Fields"],["reuse","Reuse"]]) {
+    const button = action(t(label), "", () => {
+      state.palette = value;
+      state.reuseFocus = null;
+      renderGraph();
+    });
+    button.setAttribute("aria-pressed", String(state.palette === value));
+    switcher.append(button);
+  }
+  root.append(switcher);
+  if (state.palette === "fields") {
+    const fields = el("div", "field-key");
+    for (const family of state.model.families) {
+      const button = action("", "", () => setFamily(family.id));
+      button.style.setProperty("--legend-color", family.color);
+      button.title = t(family.name) + " · " + format(family.nodes.length);
+      button.setAttribute("aria-label", button.title);
+      button.append(el("span","dag-legend-swatch"), el("span","field-name",t(family.name)));
+      fields.append(button);
+    }
+    root.append(fields);
+    return;
+  }
   const header = el("div", "dag-legend-header");
   header.append(el("p", "dag-legend-title", t("Depended on by")));
   const reset = action(t("Show all"), "dag-legend-reset", () => setReuseFocus(null));
@@ -221,6 +246,7 @@ function color(node) {
   if (state.showChanges && state.changes?.changed.has(node.id))
     return "#efb27e";
   if (state.mode === "theory") {
+    if (state.palette === "fields") return familyFor(node).color;
     return reuseMatches(node.id) ? reuseBand(node.id).color : "#162530";
   }
   if (
@@ -325,11 +351,9 @@ function stopRotation() {
   $("#rotate-camera").setAttribute("aria-pressed", "false");
 }
 function syncUrl() {
-  // Old shared links are read on startup. Browsing state stays in memory and
-  // language preference is already retained by i18n, keeping the address clean.
-  const home = new URL("./", location.href).pathname;
-  if (location.pathname !== home || location.search || location.hash)
-    history.replaceState(null, "", home);
+  const path = new URL("./", location.href).pathname + viewHash(state);
+  if (location.pathname + location.search + location.hash !== path)
+    history.replaceState(null, "", path);
 }
 function setMode(mode) {
   if (mode === "frontier") { openQuestions(); return; }
@@ -378,7 +402,7 @@ function setFamily(id) {
   renderWiki();
   frameNodes(currentNodes);
 }
-function selectNode(id) {
+function selectNode(id, tab) {
   if (!state.model?.byId.has(id)) {
     state.admissionNotice = "This module has no supported published declaration evidence and is outside the mathematical view.";
     renderWiki();
@@ -391,7 +415,7 @@ function selectNode(id) {
   if (state.mode === "theory") state.branch ||= state.branches.byNode.get(id)?.id || null;
   const wasVisible = currentNodes.some((n) => n.id === id);
   state.selected = id;
-  state.tab =
+  state.tab = ["overview", "connections", "architecture"].includes(tab) ? tab :
     state.mode === "dependency" && node.kind === "truth"
       ? "architecture"
       : "overview";
@@ -579,7 +603,7 @@ function renderGraph() {
   if (state.mode === "frontier" && !state.research && !state.researchError)
     $("#view-caption").textContent = "Loading research catalog...";
   if (state.mode === "theory")
-    $("#view-caption").textContent = t("{0} modules · {1} dependencies · prerequisite → dependent", format(view.nodes.length), format(view.edges.length));
+    $("#view-caption").textContent = t("Prerequisite module") + " → " + t("Dependent module");
   if (state.mode === "dependency")
     $("#view-caption").textContent =
       `${METRICS[state.metric]} / module dependencies / ${format(view.nodes.length)} nodes`;
@@ -925,16 +949,25 @@ function updateLabels() {
       const group = state.branches.groups.find(group => group.id === state.branch);
       candidates = rankedNodes(group.ids.map(id => state.model.byId.get(id)), state.architecture, "reach").slice(0, narrow ? 1 : 2);
     } else {
-      candidates = ["theory"].includes(state.mode) ? branchEntrances().slice(0, narrow ? 1 : 3).map(group => state.model.byId.get(group.anchor))
-        : rankedNodes(currentNodes, state.architecture, state.metric).slice(0, narrow ? 1 : 3);
+      const entries = branchEntrances().map(group => state.model.byId.get(group.anchor));
+      if (state.palette === "fields" && state.lod === "overview") {
+        const seen = new Set();
+        for (const n of entries) {
+          if (!n || seen.has(n.family)) continue;
+          seen.add(n.family);
+          candidates.push(n);
+          if (candidates.length === (narrow ? 1 : medium ? 3 : 5)) break;
+        }
+      } else candidates = entries.slice(0, narrow ? 2 : state.lod === "detail" ? 12 : 6);
     }
   } else if (state.family) candidates = rankedNodes(currentNodes, state.architecture, "reach").slice(0, narrow ? 1 : 2);
   if (state.hover && !candidates.some((n) => n.id === state.hover))
     candidates.unshift(state.model.byId.get(state.hover));
   for (const node of candidates.filter(Boolean)) {
     const isEntrance = !state.selected && !state.branch && state.mode === "theory" && branchEntrances().some(group => group.anchor === node.id);
-    const label = action("", `node-label${node.id === state.selected ? " is-selected" : ""}${isEntrance ? " is-entrance" : ""}`, () => isEntrance ? focusBranch(node.id) : selectNode(node.id));
-    label.append(el("strong", "", title(node)));
+    const field = isEntrance && state.lod === "overview" && state.palette === "fields" && !state.hover;
+    const label = action("", `node-label${node.id === state.selected ? " is-selected" : ""}${isEntrance ? " is-entrance" : ""}`, () => field ? setFamily(node.family) : isEntrance ? focusBranch(node.id) : selectNode(node.id));
+    label.append(el("strong", "", field ? t(familyFor(node).name) : title(node)));
     const metrics = state.architecture.metrics.get(node.id);
     if (metrics && node.id === state.hover)
       label.append(el("small", "", t("{0} downstream · depth {1}", format(metrics.reach), metrics.depth)));
@@ -1212,7 +1245,8 @@ function renderWiki() {
   root.replaceChildren();
   const overview = state.mode === "theory" && !state.selected && !state.component && !state.changesPanel && !state.bundle;
   root.classList.toggle("atlas-overview", overview);
-  $("#wiki-panel-label").textContent = t(overview ? "ABOUT TRURETURING" : "CONCEPT WIKI");
+  $("#wiki-panel-label").textContent = t(overview ? "Featured mathematics" : "CONCEPT WIKI");
+  if (state.selected) syncUrl();
   if (state.admissionNotice) {
     const notice = el("p", "admission-notice", t(state.admissionNotice));
     notice.setAttribute("role", "status"); root.append(notice);
@@ -1363,6 +1397,125 @@ function renderWiki() {
   } else renderArticle(root);
   icons();
 }
+function route(label, href, cls = "discovery-link") {
+  const a = el("a", cls, t(label));
+  a.href = href;
+  a.append(icon("arrow-up-right"));
+  return a;
+}
+function formula(root, node) {
+  if (!hasFormula(node)) return;
+  const math = el("div", "fib-formula");
+  math.append("F", el("sub", "", "a"), " ∣ F", el("sub", "", "b"), " ⇔ a ∣ b");
+  root.append(math, el("p", "fib-condition", "a, b ∈ ℕ  ·  a ≥ 3"));
+}
+function copyAction(label, glyph, value) {
+  const b = action("", "copy-tool", async () => {
+    try {
+      await navigator.clipboard.writeText(value());
+      b.replaceChildren(icon("check"), t("Copied"));
+      icons();
+      setTimeout(() => { b.replaceChildren(icon(glyph), t(label)); icons(); }, 1600);
+    } catch {
+      const field = el("textarea");
+      field.readOnly = true;
+      field.value = value();
+      field.setAttribute("aria-label", t(label));
+      b.after(field);
+      field.select();
+      field.onblur = () => field.remove();
+    }
+  });
+  b.append(icon(glyph), t(label));
+  return b;
+}
+function articleActions(root, node) {
+  const tools = el("div", "article-tools");
+  const url = sourceUrl(node, state.graph.source_snapshot);
+  if (url) tools.append(route("Lean source", url));
+  if (node.knowledge_page?.startsWith("knowledge/")) tools.append(route("Library", node.knowledge_page));
+  tools.append(copyAction("Copy link", "link", () => location.href));
+  if (hasFormula(node)) tools.append(copyAction("LaTeX", "sigma",
+    () => "\\forall a,b\\in\\mathbb{N},\\quad a\\ge 3\\implies (F_a\\mid F_b\\iff a\\mid b)"));
+  tools.append(copyAction("Cite", "quote", () => [
+    title(node), "trureturing Mathematical Atlas", state.graph.source_snapshot.source_commit,
+    node.release_page?.startsWith("release/") ? new URL(node.release_page, location.href).href : location.href, url
+  ].filter(Boolean).join(". ")));
+  root.append(tools);
+}
+
+function discovery(root) {
+  const feature = state.model.byId.get(fibonacci) ||
+    state.model.nodes.find(n => n.human_abstract && n.lean?.theorem_count) || state.model.nodes[0];
+  const section = el("div", "discovery");
+  section.append(el("p", "discovery-kicker", t(familyFor(feature).name)),
+    el("h2", "feature-title", title(feature)));
+  formula(section, feature);
+  if (feature.human_abstract) section.append(el("p", "feature-abstract", feature.human_abstract));
+  const links = el("div", "feature-actions");
+  const open = action(t("Explore proof"), "feature-open", () => selectNode(feature.id));
+  open.append(icon("arrow-right"));
+  links.append(open);
+  const url = sourceUrl(feature, state.graph.source_snapshot);
+  if (url) links.append(route("Lean source", url));
+  section.append(links);
+  const next = [...state.model.children.get(feature.id)].map(id => state.model.byId.get(id));
+  if (next.length) {
+    section.append(el("h3","discovery-label",t("Built on this")));
+    for (const n of next.slice(0, 3)) section.append(nodeButton(n, t(familyFor(n).name)));
+  }
+  const questions = el("div","discovery-questions");
+  questions.append(route("Research questions", "conjectures"));
+  const recent = el("div", "discovery-recent");
+  recent.append(route("Research results", "research"));
+  section.append(questions, recent);
+  root.append(section);
+  const refresh = () => {
+    if (!section.isConnected) return;
+    const research = state.research;
+    if (research) {
+      const candidates = [...research.problems.values()].filter(p => p.anchors.length);
+      const question = candidates.find(p => p.anchors.some(id => id === feature.id || next.some(n => n.id === id))) ||
+        candidates.find(p => /fibonacci/i.test(p.title)) || candidates[0];
+      if (question) {
+        questions.replaceChildren(el("h3","discovery-label",t("Research question")),
+          route(question.title, "research/" + question.slug + "/", "question-link"),
+          action(t("Explore foundations"), "discovery-link", () => selectNode(question.anchors[0])),
+          route("All questions", "conjectures"));
+      }
+    }
+    const changes = state.changes;
+    if (changes?.kind === "comparable") {
+      const ids = [...changes.added, ...changes.changed].filter(id => state.model.byId.has(id));
+      recent.replaceChildren(el("h3", "discovery-label", t("Latest release")));
+      for (const id of ids.slice(0,3))
+        recent.append(nodeButton(state.model.byId.get(id), t(changes.added.has(id) ? "Added" : "Updated")));
+      recent.append(action(t("Compare releases"), "discovery-link", showChangesPanel), route("Research results", "research"));
+    }
+    icons();
+  };
+  refresh();
+  const request = (container, label, load) => {
+    const button = action(t(label), "discovery-link", async () => {
+      button.disabled = true;
+      button.replaceChildren(icon("loader"), t("Loading…"));
+      icons();
+      try {
+        await load();
+        refresh();
+        button.remove();
+      } catch {
+        button.textContent = t("Retry");
+        button.disabled = false;
+      }
+    });
+    button.prepend(icon("plus"));
+    container.prepend(button);
+  };
+  if (!state.research) request(questions, "Explore foundations", ensureResearch);
+  if (!state.changes) request(recent, "Latest release", ensureChanges);
+}
+
 function renderArticle(root) {
   const node = state.model.byId.get(state.selected);
   if (state.loadDetails && !state.detailReady.has(node.id)) {
@@ -1486,13 +1639,14 @@ function renderArticle(root) {
     label.prepend(input);
     relationshipControls.append(label);
   }
-  root.append(relationshipControls);
+  if (state.tab !== "overview") root.append(relationshipControls);
   if (state.tab === "overview") {
+    formula(root, node);
     root.append(
       el("h3", "section-label", "THE CONCEPT"),
       el("p", "article-copy", model.exposition.summary),
     );
-    if (model.exposition.theorem)
+    if (model.exposition.theorem && !hasFormula(node))
       root.append(el("blockquote", "theorem", model.exposition.theorem));
     root.append(
       el(
@@ -1503,6 +1657,12 @@ function renderArticle(root) {
           : "Source description / no authored explanation available",
       ),
     );
+    articleActions(root, node);
+    if (hasFormula(node)) {
+      root.append(el("h3", "section-label spaced", t("Proof idea")),
+        el("p", "article-copy", t("If Fₐ divides Fᵦ, then F_gcd(a,b) = gcd(Fₐ,Fᵦ) = Fₐ. Since a ≥ 3, every earlier Fibonacci number is smaller. Hence gcd(a,b) = a. The converse follows from Nat.fib_dvd.")),
+        el("p", "article-copy", t("The bound matters. F₂ = 1 divides F₃, but 2 does not divide 3.")));
+    }
     root.append(el("h3", "section-label spaced", "IN THE STRUCTURE"));
     const facts = el("div", "connection-counts");
     facts.append(
@@ -1523,7 +1683,7 @@ function renderArticle(root) {
         },
       ),
     );
-    root.append(facts);
+    root.append(facts, relationshipControls);
     if (model.documents.length) {
       root.append(el("h3", "section-label spaced", "FURTHER READING"));
       for (const document of model.documents.slice(0, 5)) {
@@ -1643,11 +1803,9 @@ function renderArticle(root) {
     audit.append(el("p", "", t("Declaration details are unavailable in this view.")));
   }
   const source = state.graph.source_snapshot;
-  if (/^[\w.-]+\/[\w.-]+$/.test(source.source_repo || "") &&
-      /^[a-f0-9]{40}$/.test(source.source_commit || "") &&
-      node.repo_path?.endsWith(".lean") && !node.repo_path.split("/").includes("..")) {
+  if (sourceUrl(node, source)) {
     const link = el("a", "research-link", t("Lean source at this release"));
-    link.href = `https://github.com/${source.source_repo}/blob/${source.source_commit}/${node.repo_path.split("/").map(encodeURIComponent).join("/")}`;
+    link.href = sourceUrl(node, source);
     audit.append(link);
   }
   root.append(audit);
@@ -1664,6 +1822,34 @@ function renderArticle(root) {
   root.append(research);
 }
 
+let index, filter = "all", limit = 8;
+const declarations = new Map();
+let indexing = false;
+async function indexDeclarations() {
+  if (indexing || !state.loadDetails) return;
+  indexing = true;
+  const {detailShard} = await import("./atlas-startup-view.mjs?v=strict-omega-v1");
+  const groups = new Map();
+  for (const n of state.model.nodes) {
+    if (declarations.has(n.id)) continue;
+    const key = detailShard(n.id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(n.id);
+  }
+  for (const ids of groups.values()) {
+    if (filter !== "lean" || $("#search-results").hidden) break;
+    try {
+      for (const id of ids) {
+        const detail = await state.loadDetails(id);
+        declarations.set(id, (detail.lean_declarations || []).map(d => d.name));
+      }
+    } catch { break; }
+    const progress = $("#index-progress");
+    if (progress) progress.textContent = format(declarations.size) + " / " + format(state.model.nodes.length);
+  }
+  indexing = false;
+  if (filter === "lean" && !$("#search-results").hidden) showSearch();
+}
 function showSearch() {
   if (!state.model) return;
   const root = $("#search-results"),
@@ -1673,10 +1859,43 @@ function showSearch() {
   root.hidden = !query;
   input.setAttribute("aria-expanded", String(Boolean(query)));
   if (!query) return;
-  const matches = searchNodes(state.model, query);
-  if (!matches.length)
-    root.append(el("p", "no-results", "No matching concepts"));
-  matches.forEach((node) => root.append(nodeButton(node)));
+  const choices = el("div","search-filters");
+  for (const [key, name] of [["all","All"],["theorems","Theorems"],["definitions","Definitions"],["questions","Questions"],["lean","Lean"]]) {
+    const button = action(t(name), "", () => {
+      filter = key;
+      limit = 8;
+      showSearch();
+      if (key === "lean") indexDeclarations();
+      if (key === "questions" && !state.research) {
+        const refresh = () => { if (!root.hidden && filter === key) showSearch(); };
+        ensureResearch().then(refresh, refresh);
+      }
+    });
+    button.setAttribute("aria-pressed", String(filter === key));
+    choices.append(button);
+  }
+  root.append(choices);
+  index ||= searchIndex(state.model);
+  const matches = findModules(index, query, filter, filter === "lean" ? declarations : undefined);
+  const terms = queryTerms(query);
+  const questions = ["all","questions"].includes(filter) && state.research ?
+    [...state.research.problems.values()].filter(p => terms.every(term => p.title.toLowerCase().includes(term))) : [];
+  if (filter === "lean" && state.loadDetails && declarations.size < index.length) {
+    const progress = el("p", "no-results", format(declarations.size) + " / " + format(index.length));
+    progress.id = "index-progress";
+    root.append(progress);
+  } else if (filter === "questions" && !state.research)
+    root.append(el("p", "no-results", t(state.researchError ? "Research catalog unavailable" : "Loading research catalog...")));
+  else if (!matches.length && !questions.length)
+    root.append(el("p", "no-results", t("No matching concepts")));
+  for (const {node, declaration, uses} of matches.slice(0,limit)) {
+    const row = nodeButton(node, declaration || node.human_abstract || t(familyFor(node).name));
+    row.querySelector("span").append(el("small", "match-info", t("{0} theorems", node.lean?.theorem_count || 0) + " · " + t("{0} direct uses", uses)));
+    root.append(row);
+  }
+  for (const q of questions.slice(0,limit)) root.append(route(q.title, "research/" + q.slug + "/", "concept-row"));
+  if (matches.length > limit || questions.length > limit)
+    root.append(action(t("More results"), "discovery-link", () => { limit += 20; showSearch(); }));
   icons();
 }
 
@@ -1747,12 +1966,14 @@ async function load() {
   // Restore the independent Dependency view used before PR #125: retain
   // family composition horizontally and place modules by dependency depth.
   state.architecturePositions = architectureLayout(state.model, state.structurePositions, state.architecture);
-  $("#release-state").textContent = "Verified release";
+  $("#release-state").textContent = t("Verified release");
+  $("#release-state").disabled = false;
+  $("#release-state").addEventListener("click", () => $("#release-change-note").click());
   $("#release-state").classList.add("is-ready");
   $("#release-note").textContent =
     state.graph.source_snapshot.truth_release_digest;
   $("#atlas-counts").textContent =
-    t("{0} modules · {1} dependencies · one evolving structure", format(state.model.nodes.length), format(state.model.edges.length));
+    t("{0} modules · {1} dependencies", format(state.model.nodes.length), format(state.model.edges.length));
   state.renderer = window
     .ForceGraph3D({
       controlType: "orbit",
@@ -1838,6 +2059,8 @@ async function load() {
     else wakeRenderer();
   });
   const initial = new URLSearchParams(location.hash.slice(1));
+  if (initial.get("palette") === "reuse") state.palette = "reuse";
+  if (state.reuseBands.some(b => b.id === initial.get("reuse"))) state.reuseFocus = initial.get("reuse");
   if (FAMILIES.some((f) => f.id === initial.get("family")))
     { state.family = initial.get("family"); state.mode = "structure"; }
   if (["theory", "structure", "dependency"].includes(initial.get("mode")))
@@ -1895,7 +2118,7 @@ async function load() {
   requestAnimationFrame(() => {
     frameNodes(overviewNodes());
     const initialNode = initial.get("node") || LEGACY_ROUTE_ANCHORS[initial.get("route")];
-    if (initialNode) selectNode(initialNode);
+    if (initialNode) selectNode(initialNode, initial.get("tab"));
   });
   // Read-only telemetry for local rendering and interaction verification.
   window.atlasDiagnostics = ({ includeGraph = false } = {}) => ({
@@ -2079,7 +2302,7 @@ function ensureChanges() {
       $("#release-change-note").textContent = changes.kind === "comparable"
         ? `+${format(changes.added.size)} modules · ${format(changes.changed.size)} updated`
         : "No comparable previous release";
-      renderReleaseDiscover(); return changes;
+      return changes;
     })
     .catch(error => { state.changeError = error.message; $("#release-change-note").textContent = "Change history unavailable · retry"; throw error; })
     .finally(() => { changesPromise = null; control.disabled = Boolean(state.changes && state.changes.kind !== "comparable"); });
@@ -2113,7 +2336,7 @@ function renderReleaseDiscover() {
       group.append(action(title(node), "release-node", () => selectNode(node.id)));
     root.append(group);
   }
-  const expanded = !matchMedia("(max-width: 700px)").matches;
+  const expanded = false;
   $("#release-discover-toggle").setAttribute("aria-expanded", String(expanded));
   $("#release-discover-body").hidden = !expanded;
   icons();
@@ -2121,20 +2344,23 @@ function renderReleaseDiscover() {
 function renderChanges(root) {
   const changes = state.changes;
   root.append(
-    el("p", "eyebrow", "LATEST TRUTH RELEASE"),
-    el("h2", "", "What changed"),
+    el("p", "eyebrow", t("Latest release")),
+    el("h2", "", t("What changed")),
     el(
       "p",
       "wiki-intro",
-      `+${changes.added.size} concepts / ${changes.changed.size} content updates / ${changes.edgesKnown ? `+${changes.edgesAdded.size}` : "Unrecorded"} dependencies`,
+      t("+{0} modules · {1} content updates · {2} dependencies", changes.added.size, changes.changed.size, changes.edgesKnown ? "+" + changes.edgesAdded.size : t("Unrecorded")),
     ),
   );
   for (const [label, ids] of [
     ["NEW CONCEPTS", changes.added],
     ["UPDATED CONTENT", changes.changed],
   ]) {
-    root.append(el("h3", "section-label spaced", `${label} / ${ids.size}`));
-    for (const id of ids) root.append(nodeButton(state.model.byId.get(id)));
+    root.append(el("h3", "section-label spaced", t(label) + " / " + ids.size));
+    for (const id of ids) {
+      const node = state.model.byId.get(id);
+      if (node) root.append(nodeButton(node));
+    }
   }
   if (!changes.contentKnown)
     root.append(
@@ -2206,13 +2432,19 @@ function renderTheory(root) {
     const introduction = atlasIntroduction.cloneNode(true);
     const explanation = introduction.querySelector(".atlas-explore");
     explanation.remove();
-    root.append(introduction);
-    installGrowth(introduction);
+    discovery(root);
+    const history = introduction.querySelector("#evolution");
+    const evidence = el("p", "release-evidence", t("Source commit") + " · " + state.graph.source_snapshot.source_commit.slice(0,12));
+    const declarations = state.model.nodes.reduce((n, item) => n + (item.lean?.theorem_count || 0), 0);
+    evidence.append(el("br"), t("{0} theorems",format(declarations)));
+    history.append(evidence);
+    root.append(history);
+    installGrowth(root);
     graphDetails = el("details", "atlas-details");
     graphDetails.append(el("summary", "", t("About this graph")),
-      explanation);
+      introduction, explanation);
     connections = el("details", "atlas-details");
-    connections.open = true;
+    connections.open = false;
     connections.append(el("summary", "", t("Start with shared structures")),
       el("p", "wiki-intro", t("These are the modules reused by the largest number of later modules. Select one to see its direct neighborhood.")));
     root.append(graphDetails, connections);
@@ -2498,10 +2730,11 @@ $("#about-atlas").addEventListener("click", () => {
 $("#close-note").addEventListener("click", () => {
   $("#map-note").hidden = true;
 });
-$("#concept-query").addEventListener("input", showSearch);
+$("#concept-query").addEventListener("input", () => { limit = 8; showSearch(); });
+$("#concept-query").addEventListener("focus", showSearch);
 $("#concept-query").addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown") {
-    const first = $("#search-results button");
+    const first = $("#search-results .concept-row");
     if (first) {
       event.preventDefault();
       first.focus();
@@ -2509,7 +2742,7 @@ $("#concept-query").addEventListener("keydown", (event) => {
   }
 });
 $("#search-results").addEventListener("keydown", (event) => {
-  const buttons = [...$("#search-results").querySelectorAll("button")],
+  const buttons = [...$("#search-results").querySelectorAll("button, a")],
     index = buttons.indexOf(document.activeElement);
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
@@ -2522,9 +2755,8 @@ $("#search-results").addEventListener("keydown", (event) => {
 $("#concept-search").addEventListener("submit", (event) => {
   event.preventDefault();
   if (!state.model) return;
-  const result = searchNodes(state.model, $("#concept-query").value, 1)[0];
-  if (result) selectNode(result.id);
-  else showSearch();
+  showSearch();
+  $("#search-results .concept-row")?.click();
 });
 document.addEventListener("pointerdown", (event) => {
   if (!event.target.closest(".search")) {
@@ -2534,10 +2766,11 @@ document.addEventListener("pointerdown", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
+    const searching = !$("#search-results").hidden;
     $("#search-results").hidden = true;
     $("#concept-query").setAttribute("aria-expanded", "false");
     $("#map-note").hidden = true;
-    if (state.selected) setFamily(state.family);
+    if (!searching && state.selected) $("#close-wiki").click();
   }
 });
 const legacyView = new URLSearchParams(location.hash.slice(1));
