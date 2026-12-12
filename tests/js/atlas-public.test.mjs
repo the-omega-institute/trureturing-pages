@@ -1,4 +1,5 @@
 import { withEvidence } from "./atlas-evidence-fixture.mjs";
+import { fibonacci, hasFormula, sourceUrl, viewHash, searchIndex, findModules } from "../../site/assets/atlas-discovery.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -15,6 +16,28 @@ import { analyzeArchitecture } from "../../site/assets/architecture-core.mjs";
 import { theoryModel, theoryLayout, dependencyBranches } from "../../site/assets/atlas-theory-core.mjs";
 
 const createPublicModel = graph => sourcePublicModel(withEvidence(graph));
+
+test("Atlas discovery binds the example, search and source to published evidence", () => {
+  const node = { id: fibonacci, human_title: "Fibonacci Divisibility", repo_path: fibonacci + ".lean",
+    lean: { theorem_count: 1, source_sha256: "sha256:24a13beb6173da3792c9eaff99ff6648d0214a7feb261b0f74bb3d285c070f70" } };
+  const source = { source_repo: "example/math", source_commit: "a".repeat(40) };
+  assert.equal(hasFormula(node), true);
+  assert.equal(hasFormula({...node, lean: {}}), false);
+  assert.equal(sourceUrl(node, source), "https://github.com/example/math/blob/" + source.source_commit + "/" + node.repo_path);
+  assert.equal(sourceUrl({...node, repo_path: "../bad.lean"}, source), null);
+  const index = searchIndex({nodes:[node], children:new Map()});
+  for (const query of ["斐波那契", "F_n", "fib_dvd_iff", "Fibonacci divisibility"])
+    assert.equal(findModules(index, query)[0].node.id, fibonacci);
+  assert.equal(findModules(index, "Fibonacci", "definitions").length, 0);
+  assert.equal(findModules(index, "fib_dvd_iff", "lean", new Map([[fibonacci, ["Math.fib_dvd_iff"]]]))[0].declaration, "Math.fib_dvd_iff");
+});
+
+test("Share URLs round trip relationship scope, tab and mode", () => {
+  const hash = viewHash({selected:fibonacci, mode:"dependency", depth:"2", types:[], tab:"connections", context:true, metric:"reach"});
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(hash.slice(1))),
+    {node:fibonacci, mode:"dependency", depth:"2", types:"", tab:"connections", context:"1", metric:"reach"});
+  assert.equal(viewHash({mode:"theory"}), "");
+});
 
 test("the default DAG retains every module and import, including independent components and isolated nodes", () => {
   const graph = {

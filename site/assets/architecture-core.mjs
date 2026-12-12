@@ -334,7 +334,7 @@ export async function sha256(text) {
   );
 }
 
-export async function loadHistory(base, currentRelease, currentGraphDigest, { limit = null } = {}) {
+export async function loadHistory(base, currentRelease, currentGraphDigest, { limit = null, compare = null } = {}) {
   if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1))
     throw new Error("Invalid history window.");
   const response = await fetch(
@@ -350,7 +350,13 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
     index.entries.at(-1).atlas_graph_digest !== currentGraphDigest
   )
     throw new Error("Architecture history uses a different Atlas graph.");
-  const entries = limit === null ? index.entries : index.entries.slice(-limit);
+  let entries = limit === null ? index.entries : index.entries.slice(-limit);
+  if (compare) {
+    const entry = index.entries.find(item => item.truth_release_digest === compare.truth_release_digest &&
+      item.atlas_graph_digest === compare.atlas_graph_digest);
+    if (!entry) throw new Error("Architecture comparison snapshot unavailable.");
+    entries = [entry, index.entries.at(-1)];
+  }
   const snapshots = new Array(entries.length);
   const controller = new AbortController();
   let next = 0;

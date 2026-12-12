@@ -16,7 +16,8 @@
     <script defer src="assets/concept-lens-core.js"></script>
     <script defer src="assets/vendor/d3.min.js"></script>
     <script defer src="assets/relation-map.js"></script>
-    <script type="module" src="assets/atlas-public.js?v=archive-storage-v1"></script>
+    <link rel="stylesheet" href="assets/atlas-discovery.css?v=1" />
+    <script type="module" src="assets/atlas-public.js?v=discovery-v1"></script>
     <script type="module" src="assets/i18n.mjs"></script>
 </head>
   <body class="site-themed">
@@ -30,8 +31,8 @@
       <nav aria-label="Primary navigation">
         <a href="atlas" aria-current="page">Explore</a><a href="research">Research</a><a href="conjectures">Conjectures</a><a href="visualize/">Visualize</a
         >
-      <a href="contribute">Contribute</a><a href="https://mathesis-omega-research.apps.chrono-ai.fun/">Review</a></nav>
-      <span class="release-state" id="release-state">Connecting</span>
+      <a href="contribute">Contribute</a><a href="https://mathesis-omega-research.apps.chrono-ai.fun/" title="Mathesis">Review ↗</a></nav>
+      <button type="button" class="release-state" id="release-state" disabled>Connecting</button>
     </header>
     <main class="atlas-app">
       <section class="universe" aria-label="Mathematical concept atlas">
@@ -41,8 +42,8 @@
         ></div>
         <div class="atlas-heading">
           <p class="eyebrow">TRURETURING</p>
-          <div class="atlas-title"><img class="atlas-logo" src="assets/brand-mark.svg" width="48" height="48" alt="" /><h1>Mathematical Atlas<span>.</span></h1></div>
-          <p class="atlas-purpose">A map of our shared mathematical library.</p>
+          <div class="atlas-title"><h1>Mathematical Atlas<span>.</span></h1></div>
+          <p class="atlas-purpose">Human and AI research, checked in Lean.</p>
           <p class="atlas-counts" id="atlas-counts">
             Loading published mathematics
           </p>
@@ -56,7 +57,7 @@
           ><input
             id="concept-query"
             type="search"
-            placeholder="Find a concept"
+            placeholder="Search mathematics or Lean"
             aria-label="Find a concept"
             autocomplete="off"
             aria-controls="search-results"
@@ -74,9 +75,9 @@
         </form>
         <div class="view-controls" role="group" aria-label="Graph view">
           <div class="segmented">
-            <button data-mode="theory" aria-pressed="true">Full DAG</button
-            ><button data-mode="structure" aria-pressed="false">Connection</button
-            ><button data-mode="dependency" aria-pressed="false">Dependency</button>
+            <button data-mode="theory" title="Overview" aria-pressed="true">Full DAG</button
+            ><button data-mode="structure" aria-pressed="false">Concepts</button
+            ><button data-mode="dependency" aria-pressed="false">Dependencies</button>
           </div>
           <div id="architecture-controls" class="architecture-controls" hidden>
             <label for="architecture-metric">Node weight</label>
