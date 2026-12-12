@@ -1495,18 +1495,25 @@ function discovery(root) {
     icons();
   };
   refresh();
-  if (!state.changes) {
-    const observer = new IntersectionObserver(entries => {
-      if (!entries.some(e => e.isIntersecting)) return;
-      observer.disconnect();
-      ensureResearch().then(refresh).catch(() => {});
-      ensureChanges().then(refresh).catch(() => {
-        if (section.isConnected) recent.append(action(t("Retry comparison"), "discovery-link", () =>
-          ensureChanges().then(refresh).catch(() => {})));
-      });
+  const request = (container, label, load) => {
+    const button = action(t(label), "discovery-link", async () => {
+      button.disabled = true;
+      button.replaceChildren(icon("loader"), t("Loading…"));
+      icons();
+      try {
+        await load();
+        refresh();
+        button.remove();
+      } catch {
+        button.textContent = t("Retry");
+        button.disabled = false;
+      }
     });
-    observer.observe(questions);
-  }
+    button.prepend(icon("plus"));
+    container.prepend(button);
+  };
+  if (!state.research) request(questions, "Explore foundations", ensureResearch);
+  if (!state.changes) request(recent, "Latest release", ensureChanges);
 }
 
 function renderArticle(root) {
