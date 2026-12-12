@@ -335,7 +335,7 @@ function renderMap(reset = false) {
   stateURL();
 }
 function stop() {
-  clearInterval(player);
+  clearTimeout(player);
   player = null;
   $("#release-play").setAttribute("aria-label", "Play release evolution");
   $("#release-play").title = "Play release evolution";
@@ -358,9 +358,9 @@ $("#release-play").onclick = () => {
     renderMap();
     renderDetail();
     if (observation === snapshots.length - 1) stop();
+    else player = setTimeout(step, 1600);
   };
   step();
-  if (observation < snapshots.length - 1) player = setInterval(step, 1600);
 };
 $("#lineage-release").oninput = () => {
   stop();
@@ -443,7 +443,16 @@ document.addEventListener("visibilitychange", () => {
     ),
   );
   growth = growthHistory(snapshots);
-  universe = snapshots.flatMap(s=>s.nodes);
+  // dependencyScene uses only the union of (domain, depth, id) slots.
+  // Retain moves across releases without rescanning every repeated module per frame.
+  const slots = new Map();
+  for (const snapshot of snapshots) {
+    for (const node of snapshot.nodes) {
+      const key = JSON.stringify([node.domain, node.depth, node.id]);
+      if (!slots.has(key)) slots.set(key, node);
+    }
+  }
+  universe = [...slots.values()];
   const byId = new Map();
   snapshots.forEach((s) => s.nodes.forEach((n) => byId.set(n.id, n)));
   nodes = [...byId.values()].sort(
