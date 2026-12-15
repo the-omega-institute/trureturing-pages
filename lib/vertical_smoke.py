@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import tarfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
@@ -529,6 +530,22 @@ def _grouping(gid: Any, repo_path: str) -> tuple[str, str]:
     return ("/".join(parts[:2]), parts[2]) if len(parts) >= 3 else ("Root", parts[0])
 
 
+def _blueprint_references(group, documents):
+    references = [edge["target"] for edge in group
+                  if isinstance(edge.get("target"), str) and "#" in edge["target"]]
+    if not references:
+        return {}
+    result = subprocess.run(
+        ["cargo", "run", "--quiet", "--locked", "--manifest-path",
+         str(ROOT / "tools/publication-control/Cargo.toml"), "--bin", "pages-blueprint-references"],
+        input=json.dumps({"references": references, "describe_nodes": documents.get("describe_nodes", [])}),
+        capture_output=True, text=True, timeout=240,
+    )
+    if result.returncode:
+        raise ReleaseContractError("invalid blueprint reference: " + result.stderr.strip())
+    return json.loads(result.stdout)
+
+
 def project_basic_dag(bundle_directory: str | Path, verified: dict[str, Any]) -> dict[str, Any]:
     bundle = Path(bundle_directory)
     graph = _read_json(bundle / verified["truth_graph"])
@@ -607,6 +624,7 @@ def project_basic_dag(bundle_directory: str | Path, verified: dict[str, Any]) ->
     for edge_kind, group in document_edges.items():
         if not isinstance(group, list):
             raise ReleaseContractError("blueprint edge group must be an array")
+        references = _blueprint_references(group, documents) if edge_kind == "narrative_reference" else {}
         for raw in group:
             if edge_kind == "dependency":
                 source_path, target_path = raw.get("dependency"), raw.get("dependent")
@@ -614,11 +632,12 @@ def project_basic_dag(bundle_directory: str | Path, verified: dict[str, Any]) ->
                 source_path, target_path = raw.get("source"), raw.get("target")
             else:
                 raise ReleaseContractError(f"unknown blueprint edge kind: {edge_kind}")
-            if source_path not in document_path_to_id or target_path not in document_path_to_id:
+            target_document = references.get(target_path, target_path)
+            if source_path not in document_path_to_id or target_document not in document_path_to_id:
                 raise ReleaseContractError("blueprint edge references an absent document")
             edges.append({
                 "source": document_path_to_id[source_path],
-                "target": document_path_to_id[target_path],
+                "target": document_path_to_id[target_document],
                 "dependency": source_path,
                 "dependent": target_path,
                 "layer": f"blueprint-{edge_kind.replace('_', '-')}",

@@ -1,5 +1,6 @@
 //! Bounded release metadata reads. Large module-cache releases share this API
 //! with truth publications, so a hundred releases can exceed the byte budget.
+use crate::public_inputs::digest;
 use reqwest::blocking::Client;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
@@ -11,6 +12,99 @@ const INVENTORY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_PAGES: usize = 1000;
 const PAGINATION_RETRIES: usize = 3;
 const CHANGED: &str = "release listing changed during pagination; retry the observation";
+const RECORD: &str = "truth-release-publication.v1.json";
+const RECORD_BYTES: usize = 16 * 1024;
+
+fn lower_hex(text: &str, len: usize) -> bool {
+    text.len() == len
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+// The release target and even the tag commit can identify the publisher's
+// checkout. Only the tag-bound publication record identifies the frozen source.
+fn bind_publications(
+    rows: &mut [Value],
+    mut download: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    for row in rows {
+        let tag = row["tag_name"].as_str().unwrap_or_default();
+        let Some(hash) = tag.strip_prefix("truth-release-") else {
+            continue;
+        };
+        if row["draft"] == true || row["prerelease"] == true || row["target_commitish"] != "dev" {
+            continue;
+        }
+        if !lower_hex(hash, 64) {
+            return Err("invalid truth release tag".into());
+        }
+        let mut records = row["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|asset| asset["name"] == RECORD);
+        let asset = records
+            .next()
+            .ok_or_else(|| format!("{tag}: missing publication record"))?;
+        if records.next().is_some()
+            || asset["state"] != "uploaded"
+            || !matches!(asset["size"].as_u64(), Some(n) if n > 0 && n <= RECORD_BYTES as u64)
+        {
+            return Err(format!("{tag}: ambiguous or invalid publication asset"));
+        }
+        let raw = download(tag)?;
+        if asset["size"].as_u64() != Some(raw.len() as u64) || asset["digest"] != digest(&raw) {
+            return Err(format!("{tag}: publication asset size or digest mismatch"));
+        }
+        let record = parse_json(&raw).map_err(|error| format!("{tag}: {error}"))?;
+        let expected = format!("sha256:{hash}");
+        if record["schema"] != "truth-release-publication.v1"
+            || record["release_digest"] != expected
+            || record["bundle_ref"] != expected
+            || ["source_commit", "source_tree", "producer_commit"]
+                .iter()
+                .any(|field| !record[*field].as_str().is_some_and(|v| lower_hex(v, 40)))
+        {
+            return Err(format!("{tag}: invalid publication identity"));
+        }
+        row["target_commitish"] = record["source_commit"].clone();
+    }
+    Ok(())
+}
+
+fn read_publication(client: &Client, repository: &str, tag: &str) -> Result<Vec<u8>, String> {
+    let url = format!("https://github.com/{repository}/releases/download/{tag}/{RECORD}");
+    for attempt in 0..3 {
+        let result = client
+            .get(&url)
+            .send()
+            .and_then(|response| response.error_for_status());
+        match result {
+            Ok(response) => {
+                let mut raw = Vec::new();
+                if response
+                    .take(RECORD_BYTES as u64 + 1)
+                    .read_to_end(&mut raw)
+                    .is_ok()
+                {
+                    return Ok(raw);
+                }
+            }
+            Err(error) => {
+                if let Some(status) = error.status()
+                    && !matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504)
+                {
+                    return Err(format!("{tag}: publication asset HTTP {status}"));
+                }
+            }
+        }
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_secs(attempt + 1));
+        }
+    }
+    Err(format!("{tag}: publication asset download failed"))
+}
 
 // Keep the existing consumer's rejection of duplicate JSON keys. Ordinary
 // serde_json::Value deserialization would silently keep the last occurrence.
@@ -132,7 +226,7 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
             )
         })
         .collect();
-    observe_consistent(
+    let mut inventory = observe_consistent(
         |pagination_attempt, page| {
             for attempt in 0..3 {
                 let mut request = client
@@ -181,7 +275,22 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
             Err("release metadata attempts exhausted".into())
         },
         std::thread::sleep,
-    )
+    )?;
+    if repository == "the-omega-institute/trureturing" {
+        // Public downloads redirect to GitHub's CDN. Never send the API token.
+        let public = Client::builder()
+            .https_only(true)
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::limited(3))
+            .user_agent("pages-native-release-inventory")
+            .build()
+            .map_err(|e| e.to_string())?;
+        bind_publications(
+            inventory.as_array_mut().ok_or("missing release list")?,
+            |tag| read_publication(&public, repository, tag),
+        )?;
+    }
+    Ok(inventory)
 }
 
 fn observe_consistent(
@@ -205,6 +314,67 @@ fn observe_consistent(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn publication() -> Value {
+        json!({"schema":"truth-release-publication.v1","source_commit":"b".repeat(40),
+            "source_tree":"c".repeat(40),"producer_commit":"d".repeat(40),
+            "release_digest":format!("sha256:{}", "a".repeat(64)),
+            "bundle_ref":format!("sha256:{}", "a".repeat(64))})
+    }
+
+    fn release(record: &[u8]) -> Value {
+        json!({"tag_name":format!("truth-release-{}", "a".repeat(64)),
+            "target_commitish":"dev","draft":false,"prerelease":false,
+            "assets":[{"name":RECORD,"state":"uploaded","size":record.len(),"digest":digest(record)}]})
+    }
+
+    #[test]
+    fn dev_publications_resolve_only_from_the_bound_asset() {
+        let raw = serde_json::to_vec(&publication()).unwrap();
+        let mut rows = vec![release(&raw); 5];
+        rows[1]["draft"] = true.into();
+        rows[2]["prerelease"] = true.into();
+        rows[3]["tag_name"] = "module-cache".into();
+        rows[4]["target_commitish"] = "f".repeat(40).into();
+        let before = rows.clone();
+        let mut calls = 0;
+        bind_publications(&mut rows, |tag| {
+            calls += 1;
+            assert_eq!(tag, before[0]["tag_name"]);
+            Ok(raw.clone())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(rows[0]["target_commitish"], "b".repeat(40));
+        assert_eq!(rows[1..], before[1..]);
+    }
+
+    #[test]
+    fn invalid_record_or_untrusted_asset_never_supplies_a_commit() {
+        for field in [
+            "schema",
+            "source_commit",
+            "producer_commit",
+            "source_tree",
+            "bundle_ref",
+            "release_digest",
+        ] {
+            let mut record = publication();
+            record[field] = "dev".into();
+            let raw = serde_json::to_vec(&record).unwrap();
+            assert!(bind_publications(&mut [release(&raw)], |_| Ok(raw.clone())).is_err());
+        }
+        let raw = serde_json::to_vec(&publication()).unwrap();
+        let mut row = release(&raw);
+        assert!(
+            bind_publications(std::slice::from_mut(&mut row), |_| Ok(vec![0; raw.len()])).is_err()
+        );
+        let asset = row["assets"][0].clone();
+        for assets in [json!([]), json!([asset, asset])] {
+            row["assets"] = assets;
+            assert!(bind_publications(std::slice::from_mut(&mut row), |_| panic!()).is_err());
+        }
+    }
 
     fn rows(start: usize, count: usize) -> Vec<u8> {
         serde_json::to_vec(
