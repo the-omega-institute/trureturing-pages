@@ -23,6 +23,10 @@ name = "pages-release-inventory"
 path = "src/release_inventory_main.rs"
 
 [[bin]]
+name = "pages-blueprint-references"
+path = "src/blueprint_references_main.rs"
+
+[[bin]]
 name = "pages-deploy"
 path = "src/deploy_main.rs"
 

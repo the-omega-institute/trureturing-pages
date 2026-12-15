@@ -453,6 +453,35 @@ class VerticalSmokeTests(unittest.TestCase):
         )
         self.assertEqual(graph["source_snapshot"]["truth_release_digest"], RELEASE_DIGEST)
 
+    def test_narrative_preserves_a_declared_describe_target_on_its_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "bundle"
+            shutil.copytree(FIXTURE, bundle)
+            path = bundle / "truth-graph.v1.json"
+            graph = json.loads(path.read_text())
+            documents = graph["documents"]
+            source = documents["document_nodes"][0]["repo_path"]
+            target = source + "#describe/main"
+            documents["document_edges"]["narrative_reference"] = [{"source": source, "target": target}]
+            documents["describe_nodes"] = [{"repo_path": source, "describe_id": "main"}]
+
+            def project():
+                path.write_text(json.dumps(graph))
+                snapshot_path = bundle / "source-snapshot.v1.json"
+                snapshot = json.loads(snapshot_path.read_text())
+                snapshot["truth_graph_sha256"] = vertical_smoke._sha256(path)
+                snapshot_path.write_text(json.dumps(snapshot))
+                self.rebind_bundle(bundle)
+                return project_basic_dag(bundle, verify_bundle(bundle))
+
+            result = project()
+            reference, = [e for e in result["edges"] if e["layer"] == "blueprint-narrative-reference"]
+            self.assertEqual(reference["target"], "blueprint:" + source)
+            self.assertEqual(reference["dependent"], target)
+            documents["describe_nodes"] = []
+            with self.assertRaisesRegex(ReleaseContractError, "invalid blueprint reference"):
+                project()
+
     def test_basic_site_is_an_atomic_build_input_for_enrichment(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory) / "site"
