@@ -2,6 +2,9 @@ import { archiveFetch } from "./archive-fetch.mjs?v=public-inputs-v1";
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const IMMUTABLE = /^data\/(?:library|architecture|atlas-startup|spaces|public-inputs)\/([a-f0-9]{64})\.json(?:\.gz)?$/;
 const PACKED = /^data\/public-inputs\/([a-f0-9]{64})\.json\.gz$/;
+const EVIDENCE = "data/atlas-lean-evidence.v1.json";
+const validPayload = (item, cap) => HASH.test(item?.digest) && PACKED.test(item.artifact) &&
+  Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= cap;
 const maps = new Map();
 async function hash(bytes) {
   return "sha256:" + [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
@@ -14,9 +17,17 @@ function validate(value) {
   for (const [path, item] of Object.entries(value.objects)) {
     if (!/^(?:data\/[A-Za-z0-9_./-]+|release\/[a-f0-9]{64}\/relations\.v1)\.json$/.test(path) ||
         path.split("/").some(part => !part || part === "." || part === "..") || path.includes("\\") ||
-        !HASH.test(item?.digest) || !PACKED.test(item.artifact) ||
-        !Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > 512 * 1024 * 1024)
+        !validPayload(item, 512 * 1024 * 1024))
       throw new Error("Invalid public input binding.");
+  }
+  const evidence = value.atlas_evidence;
+  if (evidence !== undefined) {
+    if (Object.hasOwn(value.objects, EVIDENCE) || !HASH.test(evidence?.digest) ||
+        !Array.isArray(evidence.parts) || evidence.parts.length < 2 || evidence.parts.length > 32 ||
+        !evidence.parts.every(item => validPayload(item, 64 * 1024 * 1024)) ||
+        evidence.parts.reduce((sum, item) => sum + item.bytes, 0) !== evidence.bytes)
+      throw new Error("Invalid Atlas evidence parts.");
+    return { ...value.objects, [EVIDENCE]: evidence };
   }
   return value.objects;
 }
@@ -46,8 +57,24 @@ export async function mappedFetch(base, path, input, options = {}, original = gl
   // bytes. Preserve their response stream instead of buffering and hashing it twice.
   if (IMMUTABLE.test(path)) return archiveFetch(base, path, options, original);
   const objects = await locations(base, original, options.cache === "reload");
+  if (!Object.hasOwn(objects, path)) return original(input, options);
   const item = objects[path];
-  if (!item) return original(input, options);
+  let bytes;
+  if (path === EVIDENCE && item.parts && !item.artifact) {
+    const joined = new Uint8Array(item.bytes);
+    let offset = 0;
+    for (const part of item.parts) {
+      joined.set(new Uint8Array(await unpack(base, part, input, options, original)), offset);
+      offset += part.bytes;
+    }
+    if (await hash(joined) !== item.digest) throw new Error("Atlas evidence digest mismatch.");
+    bytes = joined;
+  } else {
+    bytes = await unpack(base, item, input, options, original);
+  }
+  return new Response(bytes, { headers: { "Content-Type": "application/json" } });
+}
+async function unpack(base, item, input, options, original) {
   const response = await originalArtifact(base, item.artifact, {
     signal: options.signal || input?.signal, cache: options.cache,
   }, original);
@@ -65,5 +92,5 @@ export async function mappedFetch(base, path, input, options = {}, original = gl
   const bytes = await new Blob(chunks).arrayBuffer();
   if (size !== item.bytes || await hash(bytes) !== item.digest)
     throw new Error("Original public input digest mismatch.");
-  return new Response(bytes, { headers: { "Content-Type": "application/json" } });
+  return bytes;
 }

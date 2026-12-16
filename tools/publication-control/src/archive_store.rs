@@ -250,6 +250,19 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
         let map = read_url_metered(&client, url.as_str(), MAP_CAP, true, &transferred)?
             .map(|raw| public_inputs::Inputs::decode(&raw))
             .transpose()?;
+        if path == public_inputs::EVIDENCE
+            && let Some(evidence) = map.as_ref().and_then(|map| map.atlas_evidence.as_ref())
+        {
+            let mut raw = Vec::new();
+            let mut total = transferred.get();
+            for item in &evidence.parts {
+                let (packed, count) = fetch_metered(base.as_str(), &item.artifact)?;
+                raw.extend(public_inputs::decode_payload(&packed, item)?);
+                total = total.saturating_add(count);
+            }
+            evidence.verify(&raw)?;
+            return Ok((raw, total));
+        }
         if let Some(item) = map.as_ref().and_then(|map| map.objects.get(path)) {
             let (raw, count) = fetch_metered(base.as_str(), &item.artifact)?;
             return Ok((
@@ -671,7 +684,11 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     }
     let (inputs, catalog, compressed) =
         public_inputs::prepare(site, &walk(site)?, &state.locations.public_inputs)?;
-    for item in inputs.objects.values() {
+    for item in inputs
+        .objects
+        .values()
+        .chain(inputs.atlas_evidence.iter().flat_map(|e| &e.parts))
+    {
         let path = &item.artifact;
         if !local.contains_key(path) && site.join(path).exists() {
             let raw = archive_cache::read(site, path)?.ok_or("compressed public input missing")?;
@@ -809,6 +826,20 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
     )?;
     for (path, size) in walk(site)? {
         if !public_inputs::candidate(&path, size) {
+            continue;
+        }
+        if path == public_inputs::EVIDENCE
+            && let Some(evidence) = &inputs.atlas_evidence
+        {
+            if size != evidence.bytes
+                || evidence.parts.iter().any(|part| {
+                    !locations.objects.contains_key(&part.artifact)
+                        || locations.public_inputs.get(&part.digest) != Some(part)
+                })
+            {
+                return Err("unpublished Atlas evidence part".into());
+            }
+            evidence.verify(&fs::read(site.join(&path)).map_err(|e| e.to_string())?)?;
             continue;
         }
         let item = inputs

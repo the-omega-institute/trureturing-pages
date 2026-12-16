@@ -5,11 +5,31 @@ import { gzipSync } from "node:zlib";
 import { mappedFetch } from "../../site/assets/public-input-fetch.mjs";
 import { verifiedJSON } from "../../site/assets/library-core.mjs?v=archive-storage-v1";
 const digest = raw => "sha256:" + createHash("sha256").update(raw).digest("hex");
-function fixture() {
-  const raw = Buffer.from('{\n  "original": "verified graph"\n}\n'), gzip = gzipSync(raw);
+function fixture(raw = Buffer.from('{\n  "original": "verified graph"\n}\n')) {
+  const gzip = gzipSync(raw);
   const artifact = "data/public-inputs/" + digest(gzip).slice(7) + ".json.gz";
   return { raw, gzip, artifact, item: { digest: digest(raw), bytes: raw.length, artifact } };
 }
+test("Atlas evidence reassembles exact bytes, including a split UTF-8 character, and rejects reordered parts", async () => {
+  const base = "https://inputs.test/parts/", path = "data/atlas-lean-evidence.v1.json";
+  const raw = Buffer.from('{"name":"\u03a9"}');
+  const files = [fixture(raw.subarray(0, 10)), fixture(raw.subarray(10))];
+  const parts = files.map(f => f.item);
+  const original = async input => {
+    const url = new URL(input, base);
+    if (url.pathname.endsWith("pages-public-inputs.v1.json"))
+      return Response.json({schema_version:"pages-public-inputs.v1", objects:{},
+        atlas_evidence: {bytes:raw.length, digest:digest(raw), parts}});
+    if (url.pathname.endsWith("pages-archive-locations.v1.json")) return new Response("", {status:404});
+    return new Response(files.find(f => url.pathname.endsWith(f.artifact)).gzip);
+  };
+  const fetchParts = () => mappedFetch(base, path, path, {cache:"reload"}, original);
+  assert.deepEqual(Buffer.from(await (await fetchParts()).arrayBuffer()), raw);
+  parts.reverse();
+  await assert.rejects(fetchParts(), /Atlas evidence digest mismatch/);
+  parts.pop();
+  await assert.rejects(fetchParts(), /Invalid Atlas evidence parts/);
+});
 test("immutable responses stream to the existing consumer and corruption still fails its digest gate", async t => {
   const f=fixture(), base="https://inputs.test/stream/";
   const path="data/library/"+digest(f.gzip).slice(7)+".json.gz";
