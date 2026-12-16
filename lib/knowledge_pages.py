@@ -249,7 +249,7 @@ def node_page(
 <script defer src="{root}assets/vendor/d3.min.js"></script>
 <script defer src="{root}assets/graph-relations.js"></script>
 <script defer src="{root}assets/relation-map.js"></script>
-<script defer src="{root}assets/knowledge-page.js"></script><script type="module" src="{root}assets/living-library.js?v=archive-storage-v1"></script><link rel="stylesheet" href="{root}assets/living-library.css"></head>
+<script defer src="{root}assets/knowledge-page.js?v=map-controls-v1"></script><script type="module" src="{root}assets/living-library.js?v=archive-storage-v1"></script><link rel="stylesheet" href="{root}assets/living-library.css"></head>
 <body class="knowledge-node-page site-themed" data-site-root="{root}" data-node-id="{esc(node_id)}" data-relations-url="{esc(relations_url)}" data-relations-digest="{esc(relation_digest)}" data-release-digest="{esc(snap['release'])}">{site_header(root)}{banner}
 <main class="knowledge-main knowledge-layout">
 <aside class="knowledge-toc"><a class="toc-back" href="{index}">All concepts</a><p class="eyebrow">CONCEPT WIKI</p>
@@ -266,11 +266,8 @@ def node_page(
 <section class="knowledge-section" id="relationships"><div class="section-heading"><div>
 <p class="section-kicker">RELATIONSHIP ATLAS</p><h2>Every connection, in context.</h2>
 </div><a class="text-link" href="{dag}">Explore in 3D <i data-lucide="arrow-up-right"></i></a></div>
-<div class="relationship-categories" role="tablist" aria-label="Relationship map type">
-<button role="tab" aria-selected="true" data-relationship-type="all">All relations</button><button role="tab" aria-selected="false" data-relationship-type="proof">Proof paths</button><button role="tab" aria-selected="false" data-relationship-type="affinity">Structural affinity</button><button role="tab" aria-selected="false" data-relationship-type="document">Documents</button></div>
-<div class="relationship-controls"><label>Range <select id="knowledge-range" aria-label="Relationship range"><option value="1">Direct</option><option value="2">Two hops</option><option value="all" selected>Full lineage</option></select></label><span id="knowledge-map-status" role="status">Direct recorded relationships</span></div>
 <div id="knowledge-relation-map"></div><div data-relation-fallback>{mini_graph(node, proof_parents, proof_children, nodes)}</div>
-<div class="relationship-key"><span><i></i>Proof dependency</span><span><i class="affinity"></i>Structural affinity</span><span><i class="document"></i>Document link</span></div></section>
+</section>
 <div class="knowledge-columns" id="proof-paths"><section class="knowledge-section">
 <p class="section-kicker">Certified topology / UPSTREAM</p><h2>Prerequisites</h2><div data-rel-list="upstream">{relation_list(proof_parents, nodes)}</div>
 </section><section class="knowledge-section"><p class="section-kicker">Certified topology / DOWNSTREAM</p>
