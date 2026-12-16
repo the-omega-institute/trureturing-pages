@@ -13,6 +13,9 @@ use std::{
 
 pub const MAP_PATH: &str = "data/pages-public-inputs.v1.json";
 pub const DECODED_CAP: u64 = 512 * 1024 * 1024;
+pub const EVIDENCE: &str = "data/atlas-lean-evidence.v1.json";
+const PART_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PARTS: usize = 32;
 const THRESHOLD: u64 = 1024 * 1024;
 pub const SCHEMA: &str = "pages-public-inputs.v1";
 pub fn replace(site: &Path, path: &str, raw: &[u8]) -> Result<(), String> {
@@ -149,15 +152,63 @@ impl Payload {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct EvidenceParts {
+    pub digest: String,
+    pub bytes: u64,
+    pub parts: Vec<Payload>,
+}
+impl EvidenceParts {
+    fn validate(&self) -> Result<(), String> {
+        if !self.digest.strip_prefix("sha256:").is_some_and(hex)
+            || !(2..=MAX_PARTS).contains(&self.parts.len())
+        {
+            return Err("invalid Atlas evidence parts".into());
+        }
+        let mut total = 0;
+        for part in &self.parts {
+            part.validate()?;
+            if part.bytes > PART_BYTES as u64 {
+                return Err("oversized Atlas evidence part".into());
+            }
+            total += part.bytes;
+        }
+        if total != self.bytes {
+            return Err("Atlas evidence size mismatch".into());
+        }
+        Ok(())
+    }
+
+    pub fn verify(&self, raw: &[u8]) -> Result<(), String> {
+        self.validate()?;
+        if raw.len() as u64 != self.bytes || digest(raw) != self.digest {
+            return Err("Atlas evidence digest mismatch".into());
+        }
+        let mut start = 0;
+        for part in &self.parts {
+            let end = start + part.bytes as usize;
+            if digest(&raw[start..end]) != part.digest {
+                return Err("Atlas evidence part mismatch".into());
+            }
+            start = end;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Inputs {
     pub schema_version: String,
     pub objects: BTreeMap<String, Payload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas_evidence: Option<EvidenceParts>,
 }
 impl Inputs {
     pub fn empty() -> Self {
         Self {
             schema_version: SCHEMA.into(),
             objects: BTreeMap::new(),
+            atlas_evidence: None,
         }
     }
     pub fn decode(raw: &[u8]) -> Result<Self, String> {
@@ -171,6 +222,12 @@ impl Inputs {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA || self.objects.len() > 10000 {
             return Err("invalid public input map".into());
+        }
+        if let Some(evidence) = &self.atlas_evidence {
+            if self.objects.contains_key(EVIDENCE) {
+                return Err("ambiguous Atlas evidence binding".into());
+            }
+            evidence.validate()?;
         }
         for (path, item) in &self.objects {
             if !logical_path(path) {
@@ -210,24 +267,24 @@ pub fn prepare(
     inventory: &[(String, u64)],
     catalog: &BTreeMap<String, Payload>,
 ) -> Result<(Inputs, BTreeMap<String, Payload>, usize), String> {
+    prepare_bounded(site, inventory, catalog, DECODED_CAP, PART_BYTES)
+}
+fn prepare_bounded(
+    site: &Path,
+    inventory: &[(String, u64)],
+    catalog: &BTreeMap<String, Payload>,
+    cap: u64,
+    part_bytes: usize,
+) -> Result<(Inputs, BTreeMap<String, Payload>, usize), String> {
     let mut result = Inputs::empty();
     let mut catalog = catalog.clone();
     let mut compressed = 0;
-    for (path, bytes) in inventory {
-        if !candidate(path, *bytes) {
-            continue;
-        }
-        if *bytes > DECODED_CAP {
-            return Err(format!("public JSON exceeds consumer bound: {path}"));
-        }
-        let raw = fs::read(site.join(path)).map_err(|e| e.to_string())?;
-        if raw.len() as u64 != *bytes {
-            return Err("public input changed while reading".into());
-        }
-        let original = digest(&raw);
+    let mut pack = |raw: &[u8]| -> Result<Payload, String> {
+        let bytes = raw.len() as u64;
+        let original = digest(raw);
         let payload = if let Some(item) = catalog.get(&original) {
             item.validate()?;
-            if item.bytes != *bytes {
+            if item.bytes != bytes {
                 return Err("conflicting original public input".into());
             }
             item.clone()
@@ -235,7 +292,7 @@ pub fn prepare(
             let mut gzip = GzBuilder::new()
                 .mtime(0)
                 .write(Vec::new(), Compression::fast());
-            gzip.write_all(&raw).map_err(|e| e.to_string())?;
+            gzip.write_all(raw).map_err(|e| e.to_string())?;
             let encoded = gzip.finish().map_err(|e| e.to_string())?;
             if encoded.len() > 100_000_000 {
                 return Err("compressed input exceeds Git object bound".into());
@@ -244,14 +301,38 @@ pub fn prepare(
             replace(site, &artifact, &encoded)?;
             let item = Payload {
                 digest: original.clone(),
-                bytes: *bytes,
+                bytes,
                 artifact,
             };
             catalog.insert(original, item.clone());
             compressed += 1;
             item
         };
-        result.objects.insert(path.clone(), payload);
+        Ok(payload)
+    };
+    for (path, bytes) in inventory {
+        if !candidate(path, *bytes) {
+            continue;
+        }
+        if *bytes > cap && (path != EVIDENCE || *bytes > (part_bytes * MAX_PARTS) as u64) {
+            return Err(format!("public JSON exceeds consumer bound: {path}"));
+        }
+        let raw = fs::read(site.join(path)).map_err(|e| e.to_string())?;
+        if raw.len() as u64 != *bytes {
+            return Err("public input changed while reading".into());
+        }
+        if *bytes > cap {
+            result.atlas_evidence = Some(EvidenceParts {
+                digest: digest(&raw),
+                bytes: *bytes,
+                parts: raw
+                    .chunks(part_bytes)
+                    .map(&mut pack)
+                    .collect::<Result<_, _>>()?,
+            });
+        } else {
+            result.objects.insert(path.clone(), pack(&raw)?);
+        }
     }
     Ok((result, catalog, compressed))
 }
@@ -313,6 +394,48 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn oversized_atlas_evidence_round_trips_with_bounded_parts_and_legacy_limits() {
+        let site = Temp::new();
+        let mut raw = vec![b'x'; THRESHOLD as usize + 9];
+        raw[0] = b'y';
+        site.file(EVIDENCE, &raw);
+        let inventory = [(EVIDENCE.into(), raw.len() as u64)];
+        let (map, catalog, created) = prepare_bounded(
+            &site.0,
+            &inventory,
+            &BTreeMap::new(),
+            THRESHOLD,
+            THRESHOLD as usize,
+        )
+        .unwrap();
+        assert_eq!(created, 2);
+        assert!(map.objects.is_empty());
+        let mut evidence = Inputs::decode(&map.encode().unwrap())
+            .unwrap()
+            .atlas_evidence
+            .unwrap();
+        let mut joined = Vec::new();
+        for part in &evidence.parts {
+            let packed = fs::read(site.0.join(&part.artifact)).unwrap();
+            joined.extend(decode_payload(&packed, part).unwrap());
+        }
+        evidence.verify(&joined).unwrap();
+        assert_eq!(joined, raw);
+        evidence.parts.reverse();
+        assert!(evidence.verify(&raw).is_err());
+        let (_, _, reused) =
+            prepare_bounded(&site.0, &inventory, &catalog, THRESHOLD, THRESHOLD as usize).unwrap();
+        assert_eq!(reused, 0);
+        assert!(
+            prepare(
+                &site.0,
+                &[("data/other.json".into(), DECODED_CAP + 1)],
+                &catalog
+            )
+            .is_err()
+        );
     }
     #[test]
     fn repeated_graph_aliases_compress_once_and_later_runs_reuse_the_published_encoding() {
