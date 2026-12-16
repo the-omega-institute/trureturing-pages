@@ -56,6 +56,28 @@
   }
   const host = document.querySelector("#knowledge-relation-map");
   if (!host) return;
+  // Earlier concept pages already contain the controls. Keep the static
+  // neighborhood and the relationship lists usable without JavaScript.
+  if (!document.querySelector("#knowledge-range")) {
+    host.insertAdjacentHTML("beforebegin", `
+      <div class="relationship-categories" role="tablist" aria-label="Relationship map type">
+        <button role="tab" aria-selected="true" data-relationship-type="all">All relations</button>
+        <button role="tab" aria-selected="false" data-relationship-type="proof">Proof paths</button>
+        <button role="tab" aria-selected="false" data-relationship-type="affinity">Structural affinity</button>
+        <button role="tab" aria-selected="false" data-relationship-type="document">Documents</button>
+      </div>
+      <div class="relationship-controls">
+        <label>Range <select id="knowledge-range" aria-label="Relationship range"><option value="1">Direct</option><option value="2">Two hops</option><option value="all" selected>Full lineage</option></select></label>
+        <span id="knowledge-map-status" role="status">Direct recorded relationships</span>
+      </div>`);
+    const fallback = document.querySelector("[data-relation-fallback]");
+    (fallback || host).insertAdjacentHTML("afterend", `
+      <div class="relationship-key">
+        <span><i></i>Proof dependency</span>
+        <span><i class="affinity"></i>Structural affinity</span>
+        <span><i class="document"></i>Document link</span>
+      </div>`);
+  }
   const body = document.body.dataset,
     status = document.querySelector("#knowledge-map-status");
   const tabs = [...document.querySelectorAll("[data-relationship-type]")];
