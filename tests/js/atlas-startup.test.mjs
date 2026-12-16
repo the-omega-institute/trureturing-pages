@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { buildStartup } from "../../tools/build_atlas_startup.mjs";
+import { buildStartup, readEvidence } from "../../tools/build_atlas_startup.mjs";
 import {
   loadStartup,
   validateLayout,
@@ -37,6 +37,20 @@ const graph = {
     { source: "doc", target: "A", layer: "blueprint-truth-anchor" },
   ],
 };
+
+test("Atlas evidence crosses pipe chunks without losing records or accepting truncated data", async t => {
+  const root = await mkdtemp(join(tmpdir(), "atlas-reader-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "evidence.json");
+  assert.equal(await readEvidence(path), undefined);
+  const evidence = fixtureEvidence(graph);
+  evidence.nodes[0].declarations = [{ name: "proof\n\u03a9".repeat(30000) }];
+  const text = JSON.stringify(evidence, null, 2);
+  await writeFile(path, text);
+  assert.deepEqual(await readEvidence(path), JSON.parse(text));
+  await writeFile(path, text.slice(0, -1));
+  await assert.rejects(readEvidence(path), /Atlas evidence reader failed/);
+});
 
 test("published startup preserves exact graph bytes and layout, validates all nodes and caches only immutable artifacts", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "atlas-startup-"));

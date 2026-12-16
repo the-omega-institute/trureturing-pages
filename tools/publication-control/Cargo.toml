@@ -27,6 +27,10 @@ name = "pages-blueprint-references"
 path = "src/blueprint_references_main.rs"
 
 [[bin]]
+name = "pages-atlas-evidence"
+path = "src/atlas_evidence_main.rs"
+
+[[bin]]
 name = "pages-deploy"
 path = "src/deploy_main.rs"
 
@@ -45,7 +49,7 @@ path = "src/publication_queue_main.rs"
 [dependencies]
 chrono = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 serde = { version = "1", features = ["derive"] }
 base64 = "0.22"
 sha2 = "0.10"
