@@ -1,8 +1,10 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { open, readFile, writeFile, mkdir } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { resolve, join, dirname } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createPublicModel,
   computeLayout,
@@ -23,15 +25,47 @@ import { buildFlowPreview } from "./build_atlas_flow_preview.mjs";
 
 const digest = (raw) =>
   "sha256:" + createHash("sha256").update(raw).digest("hex");
+
+export async function readEvidence(path) {
+  const file = await open(path, "r").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!file) return undefined;
+  try {
+    const manifest = fileURLToPath(new URL("./publication-control/Cargo.toml", import.meta.url));
+    const child = spawn("cargo", ["run", "--quiet", "--locked", "--manifest-path", manifest,
+      "--bin", "pages-atlas-evidence"], { stdio: [file.fd, "pipe", "inherit"] });
+    const done = new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", code => code === 0 ? resolve() : reject(new Error("Atlas evidence reader failed.")));
+    });
+    const nodes = [];
+    let header;
+    const consume = async () => {
+      for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+        if (header === undefined) header = JSON.parse(line);
+        else nodes.push(JSON.parse(line));
+      }
+    };
+    try {
+      await Promise.all([done, consume()]);
+    } finally {
+      child.stdout.destroy();
+    }
+    if (!header || header[1] !== nodes.length) throw new Error("Incomplete Atlas evidence.");
+    return { ...header[0], nodes };
+  } finally {
+    await file.close();
+  }
+}
+
 export async function buildStartup(graphPath, manifestPath, output) {
   const raw = await readFile(graphPath, "utf8");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const sourceGraph = await verifyGraph(raw, manifest, digest);
   // Validate every published Topology counter before deriving the admitted view.
   analyzeArchitecture(sourceGraph);
-  let evidence;
-  try { evidence = JSON.parse(await readFile(join(dirname(graphPath), "atlas-lean-evidence.v1.json"), "utf8")); }
-  catch (error) { if (error.code !== "ENOENT") throw error; }
+  const evidence = await readEvidence(join(dirname(graphPath), "atlas-lean-evidence.v1.json"));
   const admission = admissionFromEvidence(sourceGraph, manifest, evidence);
   const graph = applyAdmission(sourceGraph, manifest, admission, evidence);
   const model = createPublicModel(graph), architecture = mathematicalArchitecture(model);
