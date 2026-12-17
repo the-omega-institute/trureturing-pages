@@ -385,13 +385,28 @@ def content_timeline(archived: Iterable[tuple[dict, dict, bytes]]) -> dict:
 def iter_archives(entries: list, output: Path, previous_url: str | None = None, *,
                   restore: bool = False, latest_only: bool = False) -> Iterator[tuple[dict, dict, bytes]]:
     """Verify and optionally restore every snapshot, yielding all or just the tip."""
+    verified = set()
+    cache = os.environ.get("PAGES_ARCHIVE_CACHE")
+    if (latest_only and len(entries) > 1 and cache
+            and (previous_url or "").rstrip("/") == "https://www.trureturing.org"):
+        candidates = [i for i, entry in enumerate(entries[:-1]) if not (output / entry["path"]).exists()]
+        if candidates:
+            result = subprocess.run([native_archive_binary(), "verify-cached-snapshots", cache],
+                                    input=json.dumps([entries[i] for i in candidates]).encode(),
+                                    capture_output=True)
+            if result.returncode:
+                raise ValueError("Archived Library snapshot failed verification. "
+                                 + result.stderr.decode(errors="replace"))
+            verified = {candidates[i] for i in json.loads(result.stdout)}
     for index, entry in enumerate(entries):
         local = output / entry["path"]
         # Match the reconciler's local checkpoint precedence over a stale CDN.
         data = local.read_bytes() if local.exists() or not previous_url else read_remote(previous_url, entry["path"])
         if digest(data) != entry["digest"]:
             raise ValueError("Archived Library snapshot failed verification.")
-        if latest_only and index < len(entries) - 1:
+        if index in verified:
+            item = None
+        elif latest_only and index < len(entries) - 1:
             result = subprocess.run([native_archive_binary(), "verify-snapshot", entry["path"],
                                      entry["truth_release_digest"], entry["atlas_graph_digest"]],
                                     input=data, capture_output=True)

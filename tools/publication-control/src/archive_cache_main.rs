@@ -6,6 +6,17 @@ use std::{
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("verify-cached-snapshots") if args.len() == 3 => {
+            let mut raw = Vec::new();
+            std::io::stdin().take(512 * 1024 * 1024 + 1).read_to_end(&mut raw)
+                .map_err(|e| e.to_string())?;
+            if raw.len() > 512 * 1024 * 1024 {
+                return Err("snapshot index exceeds bound".into());
+            }
+            let entries: Vec<_> = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+            let hits = archive_cache::verify_cached_snapshots(Path::new(&args[2]), &entries)?;
+            println!("{}", serde_json::json!(hits));
+        }
         Some("verify-snapshot") if args.len() == 5 => {
             archive_cache::verify_snapshot(std::io::stdin().lock(), &args[2], &args[3], &args[4])?;
         }

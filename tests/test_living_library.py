@@ -72,6 +72,52 @@ class RemoteHistoryReadTests(unittest.TestCase):
 
 
 class LivingLibraryTests(unittest.TestCase):
+    def test_parallel_verification_respects_local_files_misses_and_rechecks_staged_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache, site = root / "cache", root / "site"
+            entries, files = [], {}
+            for letter in "abcdef":
+                value = create_snapshot(graph(letter), "sha256:" + letter * 64, [], {})
+                raw = living_library.compress(json.dumps(value).encode())
+                path = "data/library/" + digest(raw)[7:] + ".json.gz"
+                entries.append({"path": path, "digest": digest(raw),
+                                "truth_release_digest": value["truth_release_digest"],
+                                "atlas_graph_digest": value["atlas_graph_digest"]})
+                files[path] = raw
+                if letter == "a":
+                    living_library.write_bytes(site / path, raw)
+                    living_library.write_bytes(cache / path, b"stale")
+                elif letter != "c":
+                    living_library.write_bytes(cache / path, raw)
+
+            def verify(target, rows=entries):
+                return list(living_library.iter_archives(rows, target, "https://www.trureturing.org/",
+                                                         restore=True, latest_only=True))
+
+            with patch.dict(os.environ, {"PAGES_ARCHIVE_CACHE": str(cache)}), \
+                 patch.object(living_library, "read_remote", side_effect=lambda base, path: files[path]):
+                living_library.native_archive_binary()
+                with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                    self.assertEqual(verify(site)[0][0], entries[-1])
+                    calls = [call.args[0][1:3] for call in run.call_args_list]
+                    self.assertEqual(calls, [["verify-cached-snapshots", str(cache)],
+                                             ["verify-snapshot", entries[0]["path"]],
+                                             ["verify-snapshot", entries[2]["path"]]])
+                for path, raw in files.items():
+                    self.assertEqual((site / path).read_bytes(), raw)
+                wrong = dict(entries[1], atlas_graph_digest=entries[0]["atlas_graph_digest"])
+                with self.assertRaisesRegex(ValueError, "identity"):
+                    verify(root / "foreign", [wrong, entries[-1]])
+                path = entries[1]["path"]
+                files[path] = b"replaced after batch verification"
+                with self.assertRaisesRegex(ValueError, "failed verification"):
+                    verify(root / "replaced", entries[1:])
+                self.assertFalse((root / "replaced" / path).exists())
+                (cache / path).write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "cached immutable archive"):
+                    verify(root / "corrupt", entries[1:])
+
     def test_incremental_archive_restores_all_bytes_and_materializes_only_the_tip(self):
         def entry_for(snapshot, raw, suffix):
             return {"path": "data/library/" + digest(raw)[7:] + suffix, "digest": digest(raw),

@@ -58,6 +58,59 @@ pub fn verify_snapshot(
     Ok(())
 }
 
+#[derive(Deserialize)]
+pub struct SnapshotEntry {
+    path: String,
+    digest: String,
+    truth_release_digest: String,
+    atlas_graph_digest: String,
+}
+
+/// Return only verified cache hits. The caller rechecks the exact staged
+/// bytes against the same digest, including after a cache eviction.
+pub fn verify_cached_snapshots(
+    cache: &Path,
+    entries: &[SnapshotEntry],
+) -> Result<Vec<usize>, String> {
+    // Each worker holds one compressed object and one bounded expansion.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(3)
+        .min(entries.len());
+    std::thread::scope(|scope| {
+        let mut checks = Vec::new();
+        for offset in 0..workers {
+            checks.push(scope.spawn(move || -> Result<Vec<usize>, String> {
+                let mut hits = Vec::new();
+                for index in (offset..entries.len()).step_by(workers) {
+                    let entry = &entries[index];
+                    if !entry.path.starts_with("data/library/")
+                        || entry.digest.strip_prefix("sha256:") != Some(coordinate(&entry.path)?)
+                    {
+                        return Err("invalid Library snapshot coordinate".into());
+                    }
+                    if let Some(raw) = read(cache, &entry.path)? {
+                        verify_snapshot(
+                            &raw[..],
+                            &entry.path,
+                            &entry.truth_release_digest,
+                            &entry.atlas_graph_digest,
+                        )
+                        .map_err(|e| format!("{}: {e}", entry.path))?;
+                        hits.push(index);
+                    }
+                }
+                Ok(hits)
+            }));
+        }
+        let mut hits = Vec::new();
+        for check in checks {
+            hits.extend(check.join().map_err(|_| "snapshot verifier panicked")??);
+        }
+        Ok(hits)
+    })
+}
+
 pub const DIRECTORIES: [&str; 5] = [
     "architecture",
     "library",
