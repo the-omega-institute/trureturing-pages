@@ -3,6 +3,7 @@ const HASH = /^sha256:[a-f0-9]{64}$/;
 const IMMUTABLE = /^data\/(?:library|architecture|atlas-startup|spaces|public-inputs)\/([a-f0-9]{64})\.json(?:\.gz)?$/;
 const PACKED = /^data\/public-inputs\/([a-f0-9]{64})\.json\.gz$/;
 const EVIDENCE = "data/atlas-lean-evidence.v1.json";
+const TRUTH_EXPORT = "data/truth-export.v1.json";
 const validPayload = (item, cap) => HASH.test(item?.digest) && PACKED.test(item.artifact) &&
   Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= cap;
 const maps = new Map();
@@ -20,16 +21,17 @@ function validate(value) {
         !validPayload(item, 512 * 1024 * 1024))
       throw new Error("Invalid public input binding.");
   }
-  const evidence = value.atlas_evidence;
-  if (evidence !== undefined) {
-    if (Object.hasOwn(value.objects, EVIDENCE) || !HASH.test(evidence?.digest) ||
+  const objects = { ...value.objects };
+  for (const [path, evidence] of [[EVIDENCE, value.atlas_evidence], [TRUTH_EXPORT, value.truth_export]]) {
+    if (evidence === undefined) continue;
+    if (Object.hasOwn(objects, path) || !HASH.test(evidence?.digest) ||
         !Array.isArray(evidence.parts) || evidence.parts.length < 2 || evidence.parts.length > 32 ||
         !evidence.parts.every(item => validPayload(item, 64 * 1024 * 1024)) ||
         evidence.parts.reduce((sum, item) => sum + item.bytes, 0) !== evidence.bytes)
       throw new Error("Invalid Atlas evidence parts.");
-    return { ...value.objects, [EVIDENCE]: evidence };
+    objects[path] = evidence;
   }
-  return value.objects;
+  return objects;
 }
 async function locations(base, original, refresh) {
   const key = new URL(".", base).href, old = maps.get(key);
@@ -60,7 +62,7 @@ export async function mappedFetch(base, path, input, options = {}, original = gl
   if (!Object.hasOwn(objects, path)) return original(input, options);
   const item = objects[path];
   let bytes;
-  if (path === EVIDENCE && item.parts && !item.artifact) {
+  if ((path === EVIDENCE || path === TRUTH_EXPORT) && item.parts && !item.artifact) {
     const joined = new Uint8Array(item.bytes);
     let offset = 0;
     for (const part of item.parts) {

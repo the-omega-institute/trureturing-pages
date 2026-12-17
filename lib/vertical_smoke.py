@@ -67,10 +67,10 @@ ADMIN_NAMES = {
     "truth-release-publication.v1.json",
 }
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
-# Report acquisition already admits a 2 GiB raw report. Keep that artifact's
-# bound consistent through publication and extraction; reserve the existing
-# 1 GiB aggregate budget for all other bundle files.
-MAX_RAW_REPORT_BYTES = 2 * 1024 * 1024 * 1024
+# Only the two declaration inventories have larger per-file budgets. All
+# members still share the expanded bundle limit.
+MAX_RAW_REPORT_BYTES = 3 * 1024 * 1024 * 1024
+MAX_TRUTH_EXPORT_BYTES = 1024 * 1024 * 1024
 MAX_BUNDLE_BYTES = MAX_RAW_REPORT_BYTES + 1024 * 1024 * 1024
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_BUNDLE_FILES = 16
@@ -167,7 +167,11 @@ def _require_safe_name(value: Any, label: str) -> str:
 
 
 def _file_size_limit(name: str) -> int:
-    return MAX_RAW_REPORT_BYTES if name == "raw-lean-report.json" else MAX_FILE_BYTES
+    if name == "raw-lean-report.json":
+        return MAX_RAW_REPORT_BYTES
+    if name == "truth-export.v1.json":
+        return MAX_TRUTH_EXPORT_BYTES
+    return MAX_FILE_BYTES
 
 
 def extract_archive(archive: str | Path, output_directory: str | Path) -> None:

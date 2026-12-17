@@ -250,9 +250,7 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
         let map = read_url_metered(&client, url.as_str(), MAP_CAP, true, &transferred)?
             .map(|raw| public_inputs::Inputs::decode(&raw))
             .transpose()?;
-        if path == public_inputs::EVIDENCE
-            && let Some(evidence) = map.as_ref().and_then(|map| map.atlas_evidence.as_ref())
-        {
+        if let Some(evidence) = map.as_ref().and_then(|map| map.multipart(path)) {
             let mut raw = Vec::new();
             let mut total = transferred.get();
             for item in &evidence.parts {
@@ -688,6 +686,7 @@ pub fn publish(site: &Path) -> Result<Value, String> {
         .objects
         .values()
         .chain(inputs.atlas_evidence.iter().flat_map(|e| &e.parts))
+        .chain(inputs.truth_export.iter().flat_map(|e| &e.parts))
     {
         let path = &item.artifact;
         if !local.contains_key(path) && site.join(path).exists() {
@@ -828,9 +827,7 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
         if !public_inputs::candidate(&path, size) {
             continue;
         }
-        if path == public_inputs::EVIDENCE
-            && let Some(evidence) = &inputs.atlas_evidence
-        {
+        if let Some(evidence) = inputs.multipart(&path) {
             if size != evidence.bytes
                 || evidence.parts.iter().any(|part| {
                     !locations.objects.contains_key(&part.artifact)

@@ -24,6 +24,14 @@ test("Atlas evidence reassembles exact bytes, including a split UTF-8 character,
     return new Response(files.find(f => url.pathname.endsWith(f.artifact)).gzip);
   };
   const fetchParts = () => mappedFetch(base, path, path, {cache:"reload"}, original);
+  const catalogPath = "data/truth-export.v1.json";
+  const catalog = async input => new URL(input, base).pathname.endsWith("pages-public-inputs.v1.json")
+    ? Response.json({schema_version:"pages-public-inputs.v1", objects:{},
+        atlas_evidence:{bytes:raw.length, digest:digest(raw), parts:[...parts].reverse()},
+        truth_export:{bytes:raw.length, digest:digest(raw), parts}})
+    : original(input);
+  const response = await mappedFetch(base, catalogPath, catalogPath, {cache:"reload"}, catalog);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), raw);
   assert.deepEqual(Buffer.from(await (await fetchParts()).arrayBuffer()), raw);
   parts.reverse();
   await assert.rejects(fetchParts(), /Atlas evidence digest mismatch/);

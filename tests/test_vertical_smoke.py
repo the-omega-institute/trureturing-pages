@@ -40,7 +40,9 @@ class VerticalSmokeTests(unittest.TestCase):
         cases = [('raw-lean-report.json', 512 * 1024 * 1024 + 1, True),
                  ('raw-lean-report.json', vertical_smoke.MAX_RAW_REPORT_BYTES, True),
                  ('raw-lean-report.json', vertical_smoke.MAX_RAW_REPORT_BYTES + 1, False),
-                 ('truth-export.v1.json', vertical_smoke.MAX_FILE_BYTES + 1, False),
+                 ('truth-export.v1.json', vertical_smoke.MAX_TRUTH_EXPORT_BYTES, True),
+                 ('truth-export.v1.json', vertical_smoke.MAX_TRUTH_EXPORT_BYTES + 1, False),
+                 ('truth-export.v2.json', vertical_smoke.MAX_FILE_BYTES + 1, False),
                  ('other.json', vertical_smoke.MAX_FILE_BYTES + 1, False)]
         for name, size, accepted in cases:
             with self.subTest(name=name, size=size), tempfile.TemporaryDirectory() as temp:
@@ -58,7 +60,9 @@ class VerticalSmokeTests(unittest.TestCase):
         # Exercise archive admission with scaled payloads and normalized names.
         for name, size, accepted in [('raw-lean-report.json', 32, True),
                                      ('raw-lean-report.json', 33, False),
-                                     ('truth-export.v1.json', 17, False)]:
+                                     ('truth-export.v1.json', 24, True),
+                                     ('truth-export.v1.json', 25, False),
+                                     ('other.json', 17, False)]:
             with self.subTest(archive_member=name, size=size), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 archive = root / 'bundle.tar.gz'
@@ -67,6 +71,7 @@ class VerticalSmokeTests(unittest.TestCase):
                     member.size = size
                     output.addfile(member, io.BytesIO(b'x' * size))
                 with patch.object(vertical_smoke, 'MAX_FILE_BYTES', 16), \
+                     patch.object(vertical_smoke, 'MAX_TRUTH_EXPORT_BYTES', 24), \
                      patch.object(vertical_smoke, 'MAX_RAW_REPORT_BYTES', 32):
                     if accepted:
                         extract_archive(archive, root / 'extracted')

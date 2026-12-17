@@ -14,6 +14,7 @@ use std::{
 pub const MAP_PATH: &str = "data/pages-public-inputs.v1.json";
 pub const DECODED_CAP: u64 = 512 * 1024 * 1024;
 pub const EVIDENCE: &str = "data/atlas-lean-evidence.v1.json";
+pub const TRUTH_EXPORT: &str = "data/truth-export.v1.json";
 const PART_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PARTS: usize = 32;
 const THRESHOLD: u64 = 1024 * 1024;
@@ -202,6 +203,8 @@ pub struct Inputs {
     pub objects: BTreeMap<String, Payload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atlas_evidence: Option<EvidenceParts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truth_export: Option<EvidenceParts>,
 }
 impl Inputs {
     pub fn empty() -> Self {
@@ -209,6 +212,14 @@ impl Inputs {
             schema_version: SCHEMA.into(),
             objects: BTreeMap::new(),
             atlas_evidence: None,
+            truth_export: None,
+        }
+    }
+    pub fn multipart(&self, path: &str) -> Option<&EvidenceParts> {
+        match path {
+            EVIDENCE => self.atlas_evidence.as_ref(),
+            TRUTH_EXPORT => self.truth_export.as_ref(),
+            _ => None,
         }
     }
     pub fn decode(raw: &[u8]) -> Result<Self, String> {
@@ -223,11 +234,13 @@ impl Inputs {
         if self.schema_version != SCHEMA || self.objects.len() > 10000 {
             return Err("invalid public input map".into());
         }
-        if let Some(evidence) = &self.atlas_evidence {
-            if self.objects.contains_key(EVIDENCE) {
-                return Err("ambiguous Atlas evidence binding".into());
+        for path in [EVIDENCE, TRUTH_EXPORT] {
+            if let Some(evidence) = self.multipart(path) {
+                if self.objects.contains_key(path) {
+                    return Err(format!("ambiguous multipart input binding: {path}"));
+                }
+                evidence.validate()?;
             }
-            evidence.validate()?;
         }
         for (path, item) in &self.objects {
             if !logical_path(path) {
@@ -314,7 +327,10 @@ fn prepare_bounded(
         if !candidate(path, *bytes) {
             continue;
         }
-        if *bytes > cap && (path != EVIDENCE || *bytes > (part_bytes * MAX_PARTS) as u64) {
+        if *bytes > cap
+            && (!matches!(path.as_str(), EVIDENCE | TRUTH_EXPORT)
+                || *bytes > (part_bytes * MAX_PARTS) as u64)
+        {
             return Err(format!("public JSON exceeds consumer bound: {path}"));
         }
         let raw = fs::read(site.join(path)).map_err(|e| e.to_string())?;
@@ -322,7 +338,12 @@ fn prepare_bounded(
             return Err("public input changed while reading".into());
         }
         if *bytes > cap {
-            result.atlas_evidence = Some(EvidenceParts {
+            let target = if path == TRUTH_EXPORT {
+                &mut result.truth_export
+            } else {
+                &mut result.atlas_evidence
+            };
+            *target = Some(EvidenceParts {
                 digest: digest(&raw),
                 bytes: *bytes,
                 parts: raw
@@ -397,11 +418,16 @@ mod tests {
     }
     #[test]
     fn oversized_atlas_evidence_round_trips_with_bounded_parts_and_legacy_limits() {
+        for path in [EVIDENCE, TRUTH_EXPORT] {
+            check_multipart(path);
+        }
+    }
+    fn check_multipart(path: &str) {
         let site = Temp::new();
         let mut raw = vec![b'x'; THRESHOLD as usize + 9];
         raw[0] = b'y';
-        site.file(EVIDENCE, &raw);
-        let inventory = [(EVIDENCE.into(), raw.len() as u64)];
+        site.file(path, &raw);
+        let inventory = [(path.into(), raw.len() as u64)];
         let (map, catalog, created) = prepare_bounded(
             &site.0,
             &inventory,
@@ -414,8 +440,9 @@ mod tests {
         assert!(map.objects.is_empty());
         let mut evidence = Inputs::decode(&map.encode().unwrap())
             .unwrap()
-            .atlas_evidence
-            .unwrap();
+            .multipart(path)
+            .unwrap()
+            .clone();
         let mut joined = Vec::new();
         for part in &evidence.parts {
             let packed = fs::read(site.0.join(&part.artifact)).unwrap();

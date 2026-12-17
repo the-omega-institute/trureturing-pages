@@ -38,7 +38,7 @@ claiming a publication. API and identity errors still fail closed.
 The consumer verifies the cache manifest, asset inventory, per-part and whole
 archive SHA-256, then extracts only the checked report and its four sidecars.
 The required `raw-lean-report.json.materials.zip` sidecar is streamed to disk
-and bounded at 4 GiB. Other report members are bounded at 2 GiB. The cache
+and bounded at 4 GiB. The raw report is bounded at 3 GiB and the remaining report members at 2 GiB. The cache
 archive has 32 GiB compressed and 64 GiB expanded bounds. An oversized
 member diagnostic includes its name, size and limit. Extra producer cache
 members, including the optional `.reuse.json` and report logs, are ignored.
@@ -130,11 +130,12 @@ source publication is never overwritten. These durable bundles are consumed
 alongside historical upstream truth releases through the existing source,
 ancestry, Library history and atomic ingestion checks.
 
-The retained `raw-lean-report.json` has the same 2 GiB bound during report
-acquisition, bundle verification and archive extraction. Other bundle files
-retain a 512 MiB per-file bound. The expanded bundle is limited to 3 GiB,
-allowing the report plus the existing 1 GiB budget for the remaining artifacts;
-the compressed Pages bundle remains limited to 512 MiB. Artifact hashes,
+The retained `raw-lean-report.json` has the same 3 GiB bound during report
+acquisition, bundle verification and archive extraction. The declaration
+catalog `truth-export.v1.json` has a 1 GiB limit. Other bundle files retain a
+512 MiB per-file bound. All files share a 4 GiB expanded budget. The compressed
+Pages bundle remains limited to 512 MiB. Large declaration catalogs use the
+same ordered, digest-checked 64 MiB archive parts as Atlas evidence. Artifact hashes,
 source identity and provenance are verified after extraction.
 
 For a stalled publication, inspect the Pages selection summary first:

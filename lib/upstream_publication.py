@@ -59,6 +59,7 @@ REPORT_MATERIALS = "raw-lean-report.json.materials.zip"
 # alongside the independent 64 GiB expanded and report-member limits.
 CACHE_LIMIT = 32 * 1024 ** 3
 REPORT_LIMIT = vertical_smoke.MAX_RAW_REPORT_BYTES
+REPORT_SIDECAR_LIMIT = 2 * 1024 ** 3
 # The CI archive from run 44250346867 contains a 2,394,732,223-byte materials
 # ZIP. This sidecar is streamed to disk and is not part of the Pages bundle.
 REPORT_MATERIALS_LIMIT = 4 * 1024 ** 3
@@ -821,7 +822,9 @@ def acquire_report(selection, destination):
                     raise ValueError(f"duplicate report member in cache archive: {name}")
                 if not member.isfile() or member.size < 0:
                     raise ValueError(f"invalid report member in cache archive: {name}")
-                limit = REPORT_MATERIALS_LIMIT if name == REPORT_MATERIALS else REPORT_LIMIT
+                limit = REPORT_LIMIT if name == "raw-lean-report.json" else REPORT_SIDECAR_LIMIT
+                if name == REPORT_MATERIALS:
+                    limit = REPORT_MATERIALS_LIMIT
                 if member.size > limit:
                     raise ValueError(
                         f"report member exceeds size limit: {name} ({member.size} > {limit} bytes)"
