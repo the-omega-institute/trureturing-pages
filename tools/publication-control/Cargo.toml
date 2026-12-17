@@ -57,7 +57,7 @@ sha1 = "0.10"
 flate2 = "1"
 libc = "0.2"
 
-# CI invokes dev binaries; bulk cryptography and gzip must still be optimized.
+# CI invokes dev binaries; optimize the bulk digest, gzip and JSON scans.
 [profile.dev.package.sha1]
 opt-level = 3
 
@@ -68,4 +68,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.serde_json]
 opt-level = 3

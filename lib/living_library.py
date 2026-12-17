@@ -383,20 +383,30 @@ def content_timeline(archived: Iterable[tuple[dict, dict, bytes]]) -> dict:
 
 
 def iter_archives(entries: list, output: Path, previous_url: str | None = None, *,
-                  restore: bool = False) -> Iterator[tuple[dict, dict, bytes]]:
-    """Verify one snapshot at a time, optionally staging its immutable bytes."""
-    for entry in entries:
+                  restore: bool = False, latest_only: bool = False) -> Iterator[tuple[dict, dict, bytes]]:
+    """Verify and optionally restore every snapshot, yielding all or just the tip."""
+    for index, entry in enumerate(entries):
         local = output / entry["path"]
         # Match the reconciler's local checkpoint precedence over a stale CDN.
         data = local.read_bytes() if local.exists() or not previous_url else read_remote(previous_url, entry["path"])
         if digest(data) != entry["digest"]:
             raise ValueError("Archived Library snapshot failed verification.")
-        item = archive_json(entry, data)
-        if item.get("schema_version") != SNAPSHOT or item.get("truth_release_digest") != entry["truth_release_digest"] or item.get("atlas_graph_digest") != entry["atlas_graph_digest"] or item["graph"]["source_snapshot"]["truth_release_digest"] != entry["truth_release_digest"]:
-            raise ValueError("Archived Library snapshot failed verification.")
+        if latest_only and index < len(entries) - 1:
+            result = subprocess.run([native_archive_binary(), "verify-snapshot", entry["path"],
+                                     entry["truth_release_digest"], entry["atlas_graph_digest"]],
+                                    input=data, capture_output=True)
+            if result.returncode:
+                raise ValueError("Archived Library snapshot failed verification. "
+                                 + result.stderr.decode(errors="replace"))
+            item = None
+        else:
+            item = archive_json(entry, data)
+            if item.get("schema_version") != SNAPSHOT or item.get("truth_release_digest") != entry["truth_release_digest"] or item.get("atlas_graph_digest") != entry["atlas_graph_digest"] or item["graph"]["source_snapshot"]["truth_release_digest"] != entry["truth_release_digest"]:
+                raise ValueError("Archived Library snapshot failed verification.")
         if restore and not local.exists():
             write_bytes(local, data)
-        yield entry, item, data
+        if item is not None:
+            yield entry, item, data
 
 
 def write_timeline(archived: Iterable[tuple[dict, dict, bytes]], output: Path) -> dict:
@@ -488,7 +498,8 @@ def build_library(graph_path: Path, manifest_path: Path, output: Path, source_re
         raise ValueError("A real Library release requires its exact source checkout.")
     entries = list(prior["entries"]) if prior else []
     is_current = bool(entries and entries[-1]["truth_release_digest"] == release)
-    archived = iter_archives(entries, output, previous_url, restore=rebuild_current or not is_current)
+    archived = iter_archives(entries, output, previous_url, restore=rebuild_current or not is_current,
+                             latest_only=is_current or bool(prior and prior.get("timeline")))
     # A release coordinate is immutable even when a repeated build would render
     # a different snapshot.  The reconciler normally short-circuits before
     # calling us; keeping the guard here protects direct callers and stale-run

@@ -72,6 +72,45 @@ class RemoteHistoryReadTests(unittest.TestCase):
 
 
 class LivingLibraryTests(unittest.TestCase):
+    def test_incremental_archive_restores_all_bytes_and_materializes_only_the_tip(self):
+        def entry_for(snapshot, raw, suffix):
+            return {"path": "data/library/" + digest(raw)[7:] + suffix, "digest": digest(raw),
+                    "truth_release_digest": snapshot["truth_release_digest"],
+                    "atlas_graph_digest": snapshot["atlas_graph_digest"]}
+
+        entries, files = [], {}
+        for letter in "abc":
+            snapshot = create_snapshot(graph(letter), "sha256:" + letter * 64, [], {})
+            raw = json.dumps(snapshot).encode()
+            if letter != "a":
+                raw = living_library.compress(raw)
+            entry = entry_for(snapshot, raw, ".json" if letter == "a" else ".json.gz")
+            entries.append(entry)
+            files[entry["path"]] = raw
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.object(living_library, "read_remote", side_effect=lambda base, path: files[path]), \
+                 patch.object(living_library, "archive_json", wraps=archive_json) as parse:
+                tip = list(living_library.iter_archives(entries, root, "https://example.test/",
+                                                       restore=True, latest_only=True))
+                parse.assert_called_once_with(entries[-1], files[entries[-1]["path"]])
+            for path, raw in files.items():
+                self.assertEqual((root / path).read_bytes(), raw)
+            replay = list(living_library.iter_archives(entries, root))
+            self.assertEqual(len(replay), 3)
+            self.assertEqual(tip, replay[-1:])
+
+            for invalid in (files[entries[1]["path"]][:-1], files[entries[2]["path"]]):
+                # Even a matching file hash cannot authorize a broken gzip or a different release.
+                wrong = entry_for(entries[1], invalid, ".json.gz")
+                with tempfile.TemporaryDirectory() as other, \
+                     patch.object(living_library, "read_remote", return_value=invalid):
+                    with self.assertRaisesRegex(ValueError, "failed verification"):
+                        list(living_library.iter_archives([wrong, entries[-1]], Path(other),
+                             "https://example.test/", restore=True, latest_only=True))
+                    self.assertFalse((Path(other) / wrong["path"]).exists())
+
     def test_native_timeline_append_matches_full_replay_across_content_transitions(self):
         base_problem = parse_problem(problem_source(), 'test-question.md')
         snapshots = []

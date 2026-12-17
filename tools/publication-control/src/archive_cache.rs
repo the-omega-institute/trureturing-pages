@@ -1,4 +1,6 @@
 //! Reuse only immutable, digest-addressed bytes across generated-site versions.
+use flate2::read::MultiGzDecoder;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -7,6 +9,55 @@ use std::{
 };
 
 const CAP: u64 = 512 * 1024 * 1024;
+
+// Incremental timelines only diff the tip. Parse every earlier snapshot to
+// completion, but do not allocate its nodes, edges or problem descriptions.
+#[derive(Deserialize)]
+struct LibrarySnapshot {
+    schema_version: String,
+    truth_release_digest: String,
+    atlas_graph_digest: String,
+    graph: LibraryGraph,
+}
+#[derive(Deserialize)]
+struct LibraryGraph {
+    source_snapshot: LibrarySource,
+}
+#[derive(Deserialize)]
+struct LibrarySource {
+    truth_release_digest: String,
+}
+
+pub fn verify_snapshot(
+    input: impl Read,
+    path: &str,
+    release: &str,
+    graph: &str,
+) -> Result<(), String> {
+    let mut decoded = Vec::new();
+    if path.ends_with(".gz") {
+        MultiGzDecoder::new(input)
+            .take(CAP + 1)
+            .read_to_end(&mut decoded)
+    } else {
+        input.take(CAP + 1).read_to_end(&mut decoded)
+    }
+    .map_err(|e| e.to_string())?;
+    if decoded.len() as u64 > CAP {
+        return Err("expanded Library snapshot exceeds bound".into());
+    }
+    let text = std::str::from_utf8(&decoded).map_err(|e| e.to_string())?;
+    let snapshot: LibrarySnapshot = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if snapshot.schema_version != "pages-library-snapshot.v1"
+        || snapshot.truth_release_digest != release
+        || snapshot.atlas_graph_digest != graph
+        || snapshot.graph.source_snapshot.truth_release_digest != release
+    {
+        return Err("invalid Library snapshot identity".into());
+    }
+    Ok(())
+}
+
 pub const DIRECTORIES: [&str; 5] = [
     "architecture",
     "library",
@@ -160,6 +211,42 @@ pub fn retain(site: &Path, cache: &Path) -> Result<(usize, u64), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn incremental_snapshot_checks_all_identities_and_the_entire_document() {
+        let original = serde_json::json!({
+            "schema_version": "pages-library-snapshot.v1",
+            "truth_release_digest": "release",
+            "atlas_graph_digest": "graph",
+            "graph": {"source_snapshot": {"truth_release_digest": "release"}, "nodes": []}
+        });
+        let verify = |bytes: &[u8]| verify_snapshot(bytes, "old.json", "release", "graph");
+        let raw = serde_json::to_vec(&original).unwrap();
+        verify(&raw).unwrap();
+        for field in [
+            "/schema_version",
+            "/truth_release_digest",
+            "/atlas_graph_digest",
+            "/graph/source_snapshot/truth_release_digest",
+        ] {
+            let mut changed = original.clone();
+            *changed.pointer_mut(field).unwrap() = "foreign".into();
+            assert!(
+                verify(&serde_json::to_vec(&changed).unwrap()).is_err(),
+                "{field}"
+            );
+        }
+        for suffix in [
+            b"garbage".as_slice(),
+            br#","ignored":[1,]}"#,
+            br#","schema_version":"other"}"#,
+        ] {
+            let mut broken = raw[..raw.len() - 1].to_vec();
+            broken.extend_from_slice(suffix);
+            assert!(verify(&broken).is_err());
+        }
+        assert!(verify(&[raw.as_slice(), b"{}"].concat()).is_err());
+    }
+
     #[test]
     fn preview_reuses_only_the_exact_fresh_manifest_digest_and_never_follows_links() {
         let root = std::env::temp_dir().join(format!(
