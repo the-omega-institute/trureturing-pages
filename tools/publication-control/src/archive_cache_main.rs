@@ -6,6 +6,9 @@ use std::{
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("verify-snapshot") if args.len() == 5 => {
+            archive_cache::verify_snapshot(std::io::stdin().lock(), &args[2], &args[3], &args[4])?;
+        }
         Some("retain") if args.len() == 4 => {
             let (count, bytes) = archive_cache::retain(Path::new(&args[2]), Path::new(&args[3]))?;
             println!(
@@ -50,7 +53,7 @@ fn run() -> Result<(), String> {
                 }
             );
         }
-        _ => return Err("expected retain SITE CACHE, read CACHE PATH, or append-timeline".into()),
+        _ => return Err("expected retain SITE CACHE, read CACHE PATH, verify-snapshot PATH RELEASE GRAPH, or append-timeline".into()),
     }
     Ok(())
 }
