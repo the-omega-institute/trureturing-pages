@@ -19,7 +19,8 @@ const ARCHIVE_REF: &str = "notes/pages-archives";
 const SCHEMA: &str = "pages-archive-locations.v1";
 const PUBLIC_CAP: u64 = 1_000_000_000;
 const OBJECT_CAP: u64 = 100_000_000;
-pub(crate) const MAP_CAP: u64 = 4 * 1024 * 1024;
+pub(crate) const MAP_CAP: u64 = 8 * 1024 * 1024;
+const ARCHIVE_OBJECT_CAP: usize = 20_000;
 const BATCH_CAP: u64 = 256 * 1024 * 1024;
 
 fn hex(value: &str, length: usize) -> bool {
@@ -70,12 +71,10 @@ impl Locations {
         }
     }
     fn validate(&self) -> Result<(), String> {
-        if self.schema_version != SCHEMA
-            || self.repository != REPOSITORY
-            || self.objects.len() > 10000
-        {
+        if self.schema_version != SCHEMA || self.repository != REPOSITORY {
             return Err("invalid Pages archive locations".into());
         }
+        check_object_count(self.objects.len())?;
         for (path, item) in &self.objects {
             if item.digest != format!("sha256:{}", archive_cache::coordinate(path)?)
                 || !hex(&item.commit, 40)
@@ -411,11 +410,19 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, u64),
             objects.insert(path.clone(), Object { path, blob, bytes });
         }
     }
-    if objects.len() > 10000 {
-        return Err("archive object inventory exceeds bound".into());
-    }
+    check_object_count(objects.len())?;
     Ok((objects, public_bytes))
 }
+
+fn check_object_count(count: usize) -> Result<(), String> {
+    if count > ARCHIVE_OBJECT_CAP {
+        return Err(format!(
+            "archive has {count} objects, exceeding the {ARCHIVE_OBJECT_CAP} object bound"
+        ));
+    }
+    Ok(())
+}
+
 pub fn plan(site: &Path) -> Result<Value, String> {
     let (objects, public_bytes) = objects(site, false)?;
     Ok(
@@ -703,6 +710,7 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     }
     let missing = pending(&local, &state)?;
     let uploaded = missing.len();
+    check_object_count(state.files.len() - usize::from(state.index_raw.is_some()) + uploaded)?;
     let mut at = 0;
     while at < missing.len() {
         let start = at;
@@ -1018,6 +1026,26 @@ mod tests {
         saved.files.get_mut(&old.path).unwrap().blob = "f".repeat(40);
         assert!(pending(&local, &saved).is_err());
     }
+    #[test]
+    fn archive_index_round_trips_a_catalog_above_the_previous_object_bound() {
+        let mut locations = Locations::empty();
+        for n in 0..12_500 {
+            let digest = format!("{n:064x}");
+            locations.objects.insert(
+                format!("data/library/{digest}.json"),
+                Location {
+                    commit: "a".repeat(40),
+                    blob: "b".repeat(40),
+                    digest: format!("sha256:{digest}"),
+                    bytes: 1,
+                },
+            );
+        }
+        let raw = locations.encode().unwrap();
+        assert_eq!(decode_locations(&raw).unwrap().objects, locations.objects);
+        assert!(check_object_count(ARCHIVE_OBJECT_CAP + 1).is_err());
+    }
+
     #[test]
     fn public_staging_keeps_all_source_bytes_in_the_cache_and_omits_only_published_objects() {
         let temp = Temporary::new();

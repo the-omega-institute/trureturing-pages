@@ -9,6 +9,7 @@ use std::{collections::HashSet, fmt, io::Read, time::Duration};
 pub const PAGE_SIZE: usize = 10;
 pub const PAGE_BYTES: usize = 16 * 1024 * 1024;
 const INVENTORY_BYTES: usize = 128 * 1024 * 1024;
+const PUBLICATION_WORKERS: usize = 8;
 const MAX_PAGES: usize = 1000;
 const PAGINATION_RETRIES: usize = 3;
 const CHANGED: &str = "release listing changed during pagination; retry the observation";
@@ -161,7 +162,26 @@ impl<'de> Deserialize<'de> for Strict {
     }
 }
 
-pub fn collect(mut read: impl FnMut(usize) -> Result<Vec<u8>, String>) -> Result<Value, String> {
+fn needed_by_pages(repository: &str, row: &Value) -> bool {
+    const UPSTREAM_TAGS: [&str; 4] = [
+        "truth-release-",
+        "lean-cache-v2-",
+        "lean-cache-verify-v1-",
+        "scribe-resources-",
+    ];
+    let tag = row["tag_name"].as_str().unwrap_or_default();
+    match repository {
+        "the-omega-institute/trureturing" => {
+            UPSTREAM_TAGS.iter().any(|prefix| tag.starts_with(prefix))
+        }
+        _ => true,
+    }
+}
+
+fn collect(
+    mut read: impl FnMut(usize) -> Result<Vec<u8>, String>,
+    keep: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
     let mut releases = Vec::new();
     let mut ids = HashSet::new();
     let mut total = 0;
@@ -170,13 +190,12 @@ pub fn collect(mut read: impl FnMut(usize) -> Result<Vec<u8>, String>) -> Result
         if raw.len() > PAGE_BYTES {
             return Err(format!("release page {page} exceeds 16 MiB metadata bound"));
         }
-        total += raw.len();
-        if total > INVENTORY_BYTES {
-            return Err("release inventory exceeds 128 MiB metadata bound".into());
-        }
-        let Strict(value) = serde_json::from_slice(&raw)
-            .map_err(|e| format!("invalid release page {page}: {e}"))?;
-        let rows = value.as_array().ok_or("release listing must be an array")?;
+        let Strict(Value::Array(rows)) = serde_json::from_slice(&raw)
+            .map_err(|e| format!("invalid release page {page}: {e}"))?
+        else {
+            return Err("release listing must be an array".into());
+        };
+        let last_page = rows.len() < PAGE_SIZE;
         if rows.len() > PAGE_SIZE {
             return Err("release page exceeds requested item bound".into());
         }
@@ -188,9 +207,18 @@ pub fn collect(mut read: impl FnMut(usize) -> Result<Vec<u8>, String>) -> Result
             if !ids.insert(id) {
                 return Err(CHANGED.into());
             }
-            releases.push(row.clone());
+            // The API includes full asset lists for unrelated cache releases.
+            // They count toward each response limit and pagination checks, but
+            // never occupy the retained publication inventory.
+            if keep(&row) {
+                total += serde_json::to_vec(&row).map_err(|e| e.to_string())?.len() + 1;
+                if total > INVENTORY_BYTES {
+                    return Err("retained release metadata exceeds 128 MiB bound".into());
+                }
+                releases.push(row);
+            }
         }
-        if rows.len() < PAGE_SIZE {
+        if last_page {
             return Ok(releases.into());
         }
     }
@@ -275,6 +303,7 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
             Err("release metadata attempts exhausted".into())
         },
         std::thread::sleep,
+        |row| needed_by_pages(repository, row),
     )?;
     if repository == "the-omega-institute/trureturing" {
         // Public downloads redirect to GitHub's CDN. Never send the API token.
@@ -285,10 +314,25 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
             .user_agent("pages-native-release-inventory")
             .build()
             .map_err(|e| e.to_string())?;
-        bind_publications(
-            inventory.as_array_mut().ok_or("missing release list")?,
-            |tag| read_publication(&public, repository, tag),
-        )?;
+        let rows = inventory.as_array_mut().ok_or("missing release list")?;
+        let batch_size = rows.len().div_ceil(PUBLICATION_WORKERS).max(1);
+        std::thread::scope(|scope| {
+            let client = &public;
+            let workers: Vec<_> = rows
+                .chunks_mut(batch_size)
+                .map(|batch| {
+                    scope.spawn(move || {
+                        bind_publications(batch, |tag| read_publication(client, repository, tag))
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker
+                    .join()
+                    .map_err(|_| "publication read worker failed")??;
+            }
+            Ok::<_, String>(())
+        })?;
     }
     Ok(inventory)
 }
@@ -296,9 +340,10 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
 fn observe_consistent(
     mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
     mut pause: impl FnMut(Duration),
+    keep: impl Fn(&Value) -> bool,
 ) -> Result<Value, String> {
     for pagination_attempt in 0..PAGINATION_RETRIES {
-        let result = collect(|page| read(pagination_attempt, page));
+        let result = collect(|page| read(pagination_attempt, page), &keep);
         match result {
             Ok(value) => return Ok(value),
             Err(error) if error == CHANGED && pagination_attempt + 1 < PAGINATION_RETRIES => {
@@ -401,6 +446,7 @@ mod tests {
                 })
             },
             |wait| waits.push(wait),
+            |_| true,
         )
         .unwrap();
         assert_eq!(reads, [(0, 1), (0, 2), (1, 1), (1, 2)]);
@@ -421,6 +467,7 @@ mod tests {
                 Ok(rows(1, if page == 1 { PAGE_SIZE } else { 1 }))
             },
             |_| {},
+            |_| true,
         );
         assert_eq!(result.unwrap_err(), CHANGED);
         assert_eq!(starts, [0, 1, 2]);
@@ -441,7 +488,8 @@ mod tests {
                         reads += 1;
                         Ok(raw.clone())
                     },
-                    |_| panic!("invalid data retried")
+                    |_| panic!("invalid data retried"),
+                    |_| true,
                 )
                 .is_err()
             );
@@ -454,7 +502,8 @@ mod tests {
                     reads += 1;
                     Err("offline".into())
                 },
-                |_| panic!("page failure restarted observation")
+                |_| panic!("page failure restarted observation"),
+                |_| true,
             )
             .is_err()
         );
@@ -470,25 +519,45 @@ mod tests {
             Ok(serde_json::to_vec(&(start..(start + PAGE_SIZE).min(21)).map(|i|
                 json!({"id":i+1,"tag_name":format!("release-{i}"),"assets":[{"size":42}],"draft":false}))
                 .collect::<Vec<_>>()).unwrap())
-        }).unwrap();
+        }, |_| true).unwrap();
         assert_eq!(pages, [1, 2, 3]);
         assert_eq!(result.as_array().unwrap().len(), 21);
         assert_eq!(result[20]["assets"][0]["size"], 42);
     }
 
     #[test]
-    fn cache_metadata_can_exceed_old_hundred_release_bound_in_total() {
-        let body = "x".repeat(900_000);
-        let result = collect(|page| {
-            Ok(serde_json::to_vec(
-                &(0..if page <= 2 { PAGE_SIZE } else { 0 })
-                    .map(|i| json!({"id":page*PAGE_SIZE+i,"body":body}))
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap())
-        })
+    fn unrelated_cache_metadata_does_not_exhaust_publication_inventory() {
+        let body = "x".repeat(1_500_000);
+        let cache = format!(r#","tag_name":"lean-modules-cache","body":"{body}""#);
+        let pages = INVENTORY_BYTES / (PAGE_SIZE * body.len()) + 1;
+        let final_page = pages + 1;
+        let result = collect(
+            |page| {
+                if page == final_page {
+                    return Ok(serde_json::to_vec(&[
+                        json!({"id":page * PAGE_SIZE,"tag_name":"truth-release-final","assets":[{"size":42}]}),
+                        json!({"id":page * PAGE_SIZE + 1,"tag_name":"lean-cache-v2-report","assets":[{"size":43}]}),
+                    ])
+                    .unwrap());
+                }
+                let mut raw = String::with_capacity(PAGE_SIZE * (cache.len() + 24));
+                raw.push('[');
+                for n in 0..PAGE_SIZE {
+                    if n > 0 {
+                        raw.push(',');
+                    }
+                    use std::fmt::Write;
+                    write!(raw, r#"{{"id":{}{cache}}}"#, page * PAGE_SIZE + n).unwrap();
+                }
+                raw.push(']');
+                Ok(raw.into_bytes())
+            },
+            |row| needed_by_pages("the-omega-institute/trureturing", row),
+        )
         .unwrap();
-        assert_eq!(result.as_array().unwrap().len(), 20);
+        assert_eq!(result.as_array().unwrap().len(), 2);
+        assert_eq!(result[0]["assets"][0]["size"], 42);
+        assert_eq!(result[1]["assets"][0]["size"], 43);
     }
 
     #[test]
@@ -501,16 +570,19 @@ mod tests {
             vec![b' '; PAGE_BYTES + 1],
             serde_json::to_vec(&vec![json!({"id":1}); PAGE_SIZE + 1]).unwrap(),
         ] {
-            assert!(collect(|_| Ok(raw.clone())).is_err());
+            assert!(collect(|_| Ok(raw.clone()), |_| true).is_err());
         }
-        assert!(collect(|_| Err("offline".into())).is_err());
+        assert!(collect(|_| Err("offline".into()), |_| true).is_err());
         assert!(
-            collect(|_| Ok(serde_json::to_vec(
-                &(1..=PAGE_SIZE)
-                    .map(|id| json!({"id":id}))
-                    .collect::<Vec<_>>()
+            collect(
+                |_| Ok(serde_json::to_vec(
+                    &(1..=PAGE_SIZE)
+                        .map(|id| json!({"id":id}))
+                        .collect::<Vec<_>>()
+                )
+                .unwrap()),
+                |_| true
             )
-            .unwrap()))
             .is_err()
         );
     }
