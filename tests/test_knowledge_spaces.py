@@ -85,6 +85,20 @@ class KnowledgeSpacesTests(unittest.TestCase):
         t=build_catalog(s)['targets'][0]
         self.assertEqual('refuted',t['result']);self.assertIn('root',t['member_ids'])
 
+    def test_resolution_keeps_all_truth_matches_and_distinguishes_paths_from_ids(self):
+        snapshot = fixture()
+        nodes = snapshot['graph']['nodes']
+        nodes[1]['repo_path'] = nodes[2]['repo_path'] = 'root.lean'
+        nodes[4]['repo_path'] = 'other.lean'
+        nodes[5]['repo_path'] = 'other.lean'  # blueprint, not a truth module
+        snapshot['problems'][0]['resolution'] = {
+            'kind': 'proved', 'kernel_verified': {'frozen_node_id': 'sourced'},
+            'members': [{'declaration_gid': module + '.theorem', 'source_path': 'Blueprint/' + module + '.md'}
+                        for module in ['root', 'other', 'root']]}
+        target = build_catalog(snapshot)['targets'][0]
+        self.assertEqual(target['member_ids'], ['b', 'c', 'd', 'e', 'root'])
+        self.assertEqual(target['missing_anchor_ids'], ['missing'])
+
     def test_deterministic_no_mutation(self):
         s=fixture();before=copy.deepcopy(s)
         self.assertEqual(canonical(build_catalog(s)),canonical(build_catalog(s)))
