@@ -70,6 +70,12 @@ def download(path):
     return raw,transferred
 
 
+def preview_library_entries(entries):
+    # Playback advances from observation 0 through 2 before it pauses.
+    # Include those early snapshots as well as the recent comparison window.
+    return list({entry['digest']: entry for entry in entries[:3] + entries[-8:]}.values())
+
+
 def prepare_library(entries, acquire):
     # The browser needs all selected files, but only the latest graph is used
     # by the renderer. Check each earlier document with the Library verifier.
@@ -172,11 +178,7 @@ def build(output):
     graph=json.loads(acquire('data/pages-atlas-view.v1.json',current['atlas_graph_digest']))
     if graph['source_snapshot']['truth_release_digest']!=current['truth_release_digest']:raise ValueError('Graph release mismatch')
     progress('index and graph checks')
-    # A PR preview needs the current release, adjacent comparisons and baseline.
-    # Keep the real history index, but bound downloaded Library observations as
-    # the public archive grows. Production publication still retains all history.
-    preview_entries = [index['entries'][0]] + index['entries'][-8:]
-    preview_entries = list({entry['digest']: entry for entry in preview_entries}.values())
+    preview_entries = preview_library_entries(index['entries'])
     snapshot=prepare_library(preview_entries,acquire)
     if index.get('timeline'):
         timeline=index['timeline'];acquire(timeline['path'],timeline['digest'])

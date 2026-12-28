@@ -19,6 +19,12 @@ class Response(io.BytesIO):
 
 
 class ReadingPreviewTransportTests(unittest.TestCase):
+    def test_library_window_covers_early_playback_and_recent_comparisons_once(self):
+        entries = [{'digest': f'sha256:{i:064x}'} for i in range(20)]
+        for count in range(1, 12):
+            self.assertEqual(preview.preview_library_entries(entries[:count]), entries[:count])
+        self.assertEqual(preview.preview_library_entries(entries), entries[:3] + entries[12:])
+
     def test_preview_binds_live_indexes_before_fetching_large_or_archived_data(self):
         release = 'sha256:' + '1' * 64
         digest = 'sha256:' + '2' * 64

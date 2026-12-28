@@ -100,7 +100,27 @@ test('large source families do not overlap and positions remain stable between r
  for(const group of before.nodes){const after=scene.nodes.find(n=>n.id===group.id);assert.equal(group.x,after.x);assert.equal(group.y,after.y);}
 });
 
-import {growthHistory, growthFrame} from '../../site/assets/evolution-growth.mjs';
+import {growthHistory, growthFrame, historyModules} from '../../site/assets/evolution-growth.mjs';
+
+test('search tracks the last known record while layout keeps every distinct historical slot', () => {
+  const start = {id:'A', domain:'Digit', depth:0, reach:2};
+  const changed = {...start, reach:4};
+  const moved = {...changed, depth:1};
+  const renamed = {...moved, domain:'Fourier'};
+  const back = {...start, reach:1};
+  const retired = {...start, id:'B'};
+  const snapshots = [[start, retired], [changed], [moved], [renamed], [], [back]]
+    .map(nodes => ({nodes}));
+  const {latest, universe} = historyModules(snapshots);
+  assert.deepEqual(latest, [back, retired]);
+  assert.deepEqual(universe, [start, retired, moved, renamed]);
+  assert.equal(latest[0], back);
+  assert.equal(universe[0], start);
+  for (const snapshot of snapshots)
+    for (const expanded of [null, 'Digit', 'Fourier'])
+      assert.deepEqual(dependencyScene(snapshot, expanded, universe),
+        dependencyScene(snapshot, expanded, snapshots.flatMap(s => s.nodes)));
+});
 const growNode=(id,domain)=>({id,title:id,domain,reach:0});
 const growSnapshot=(nodes,dependency_edges=[])=>({nodes,dependency_edges});
 
