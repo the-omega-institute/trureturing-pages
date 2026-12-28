@@ -184,6 +184,11 @@ def build(output):
     # Exercise all published Evolution observations in the bound history.
     reused_history=prepare_architecture(architecture['entries'],output,acquire)
     progress('architecture history')
+    # Complete the bound archive reads before spending minutes on rendering.
+    transferred,restored=prepare_startup(startup,output,MAX_PREVIEW_BYTES-total)
+    total+=transferred
+    reused+=restored
+    progress('startup files')
     # Optional diagnostics are still validated by their existing client boundary.
     from urllib.error import HTTPError
     try:acquire('data/version-status.v1.json')
@@ -201,10 +206,6 @@ def build(output):
     progress('knowledge pages')
     render_research(snapshot,output,current)
     progress('research pages')
-    transferred,restored=prepare_startup(startup,output,MAX_PREVIEW_BYTES-total)
-    total+=transferred
-    reused+=restored
-    progress('startup files')
     subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
         'preview-transport',str(output)],check=True)
     report={'source':'published-pages-data','truth_release_digest':current['truth_release_digest'],

@@ -1183,11 +1183,13 @@ pub fn preview_startup(site: &Path, input: impl Read) -> Result<Value, String> {
                 Some(source) => source,
                 None => {
                     let client = public_client()?;
-                    let map = fetch_locations(&client, &base, &mut meter)?;
+                    let map = fetch_locations(&client, &base, &mut meter)
+                        .map_err(|e| format!("{MAP_PATH}: {e}"))?;
                     remote.insert((client, map))
                 }
             };
-            let bytes = fetch_immutable(client, &base, map.as_ref(), path, &mut meter)?;
+            let bytes = fetch_immutable(client, &base, map.as_ref(), path, &mut meter)
+                .map_err(|e| format!("{path}: {e}"))?;
             network += meter.bytes;
             bytes
         };
