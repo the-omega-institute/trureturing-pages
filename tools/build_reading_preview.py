@@ -93,11 +93,22 @@ def build(output):
         if expected and 'sha256:'+sha256(raw).hexdigest()!=expected:raise ValueError('Artifact digest mismatch: '+path)
         destination=output/path;destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
         return raw
+    # Bind all live indexes together before the much longer archive reads and
+    # rendering. A deployment during that work can replace the live indexes.
     index=validate_index(json.loads(acquire('data/library-history.v1.json')))
     current=index['entries'][-1]
     manifest=json.loads(acquire('data/pages-atlas-manifest.v1.json'))
     if manifest.get('schema_version')!='pages-atlas-manifest.v1' or any(manifest.get(k)!=current[k] for k in ('truth_release_digest','atlas_graph_digest')):
         raise ValueError('The served Library and Atlas disagree')
+    startup=json.loads(acquire('data/atlas-startup.v1.json'))
+    for key in ('truth_release_digest','atlas_graph_digest'):
+        if startup.get(key)!=manifest.get(key):raise ValueError('Startup binding mismatch')
+    architecture=json.loads(acquire('data/architecture-history.v1.json'))
+    if (architecture.get('schema_version')!='pages-architecture-history.v1'
+            or architecture.get('current_truth_release_digest')!=current['truth_release_digest']
+            or not architecture.get('entries')
+            or architecture['entries'][-1].get('atlas_graph_digest')!=current['atlas_graph_digest']):
+        raise ValueError('Architecture history binding mismatch')
     graph=json.loads(acquire('data/pages-atlas-view.v1.json',current['atlas_graph_digest']))
     if graph['source_snapshot']['truth_release_digest']!=current['truth_release_digest']:raise ValueError('Graph release mismatch')
     snapshots=[]
@@ -113,13 +124,7 @@ def build(output):
         snapshots.append(snapshot)
     if index.get('timeline'):
         timeline=index['timeline'];acquire(timeline['path'],timeline['digest'])
-    # Restore the actual original Evolution input rather than testing a replacement list.
-    architecture=json.loads(acquire('data/architecture-history.v1.json'))
-    if (architecture.get('schema_version')!='pages-architecture-history.v1'
-            or architecture.get('current_truth_release_digest')!=current['truth_release_digest']
-            or not architecture.get('entries')
-            or architecture['entries'][-1].get('atlas_graph_digest')!=current['atlas_graph_digest']):
-        raise ValueError('Architecture history binding mismatch')
+    # Exercise all published Evolution observations in the bound history.
     for entry in architecture['entries']:
         payload=json.loads(acquire(entry['path'],entry['digest']))
         if any(payload.get(k)!=entry.get(k) for k in ('truth_release_digest','atlas_graph_digest')):
@@ -138,9 +143,6 @@ def build(output):
     prepare_previews(output)
     render_knowledge_site(graph,output)
     render_research(snapshots[-1],output,current)
-    startup=json.loads(acquire('data/atlas-startup.v1.json'))
-    for key in ('truth_release_digest','atlas_graph_digest'):
-        if startup.get(key)!=manifest.get(key):raise ValueError('Startup binding mismatch')
     for key in ('graph','layout'):
         entry=startup[key];acquire(entry['path'],entry['digest'])
     if fast:=startup.get('fast'):

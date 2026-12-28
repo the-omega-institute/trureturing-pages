@@ -3,6 +3,8 @@ import gzip
 from hashlib import sha256
 import io
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,6 +19,52 @@ class Response(io.BytesIO):
 
 
 class ReadingPreviewTransportTests(unittest.TestCase):
+    def test_preview_binds_live_indexes_before_fetching_large_or_archived_data(self):
+        release = 'sha256:' + '1' * 64
+        digest = 'sha256:' + '2' * 64
+        binding = {'truth_release_digest': release, 'atlas_graph_digest': digest}
+        history = {'current_truth_release_digest': release, 'entries': [
+            {**binding, 'digest': digest, 'path': f'data/library/{digest[7:]}.json.gz'}]}
+        library = 'data/library-history.v1.json'
+        manifest = 'data/pages-atlas-manifest.v1.json'
+        startup = 'data/atlas-startup.v1.json'
+        architecture = 'data/architecture-history.v1.json'
+        graph = 'data/pages-atlas-view.v1.json'
+        indexes = {
+            library: {**history, 'schema_version': 'pages-library-history.v1'},
+            manifest: {**binding, 'schema_version': 'pages-atlas-manifest.v1'},
+            startup: binding,
+            architecture: {**history, 'schema_version': 'pages-architecture-history.v1'},
+        }
+        for path, replacement, error in [
+            (startup, {'truth_release_digest': digest}, 'Startup binding mismatch'),
+            (startup, {'atlas_graph_digest': release}, 'Startup binding mismatch'),
+            (architecture, {'current_truth_release_digest': digest}, 'Architecture history binding mismatch'),
+            (None, {}, 'Artifact digest mismatch'),
+        ]:
+            calls = []
+            def download(name):
+                calls.append(name)
+                # The graph is deliberately corrupt. A coherent set of live
+                # indexes must still reject it at the original digest check.
+                value = dict(indexes.get(name, {}))
+                if name == path:
+                    value.update(replacement)
+                raw = json.dumps(value).encode()
+                return raw, len(raw)
+
+            with self.subTest(path=path, replacement=replacement), TemporaryDirectory() as root, \
+                 patch.dict(preview.os.environ, {'PAGES_PREVIEW_CACHE': ''}), \
+                 patch.object(preview.shutil, 'copytree'), patch('lib.visualize.mount_visualize'), \
+                 patch.object(preview, 'download', side_effect=download):
+                with self.assertRaisesRegex(ValueError, error):
+                    preview.build(Path(root) / 'preview')
+                if path is None:
+                    self.assertCountEqual(calls[:-1], indexes)
+                    self.assertEqual(calls[-1], graph)
+                else:
+                    self.assertNotIn(graph, calls)
+
     def test_native_graph_transport_counts_compressed_network_bytes_before_expansion(self):
         artifact = b'{"original":"' + b'x' * 10000 + b'"}\n'
         transferred = len(gzip.compress(artifact)) + 321
