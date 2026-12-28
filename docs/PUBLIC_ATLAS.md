@@ -228,7 +228,13 @@ the release's source catalog and must not be inferred by topology metrics.
 
 ## Startup performance
 
-`tools/build_atlas_startup.mjs` precomputes Connection and admitted DAG positions.
+`tools/build_atlas_startup.mjs` verifies the full topology and declaration
+evidence before building the compact view. The Rust `pages-atlas-layout`
+command sends that view to two offline Node processes. One computes family
+positions while the other shares a mathematical model between the directed
+layout and flow preview. Both validate the view against the same manifest.
+The builder checks all returned positions and import directions against the
+full admitted graph before writing the startup artifacts.
 The current profile is `atlas-branched-dag-v5`. A v3 compact startup view carries
 all source node identities, relation tuples and certified topology counters,
 together with bounded admission summaries. It groups the exact source/frozen hash
