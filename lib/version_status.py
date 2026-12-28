@@ -237,7 +237,8 @@ def refresh_status(output, *, previous_url=None, releases_file=None, ancestry_fi
             # here so staged receipts can never masquerade as served evidence.
             with tempfile.TemporaryDirectory(prefix="pages-live-status-") as temp:
                 live_history, live_receipts = reconcile.read_state(temp, previous_url)
-        value = build_status(releases, history, receipts, ancestry.is_ancestor, dev_head,
+        compare = client.ancestry_for(history) if ancestry is client else ancestry.is_ancestor
+        value = build_status(releases, history, receipts, compare, dev_head,
                              live_history=live_history, live_receipts=live_receipts, now=now,
                              for_deployment=for_deployment, stale_after_seconds=stale_after_seconds, failure=failure)
     except (ValueError, OSError, KeyError, TypeError, ValidationError) as error:

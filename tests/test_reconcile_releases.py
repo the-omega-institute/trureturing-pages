@@ -1,5 +1,5 @@
 import copy
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import shutil
 import subprocess
@@ -140,6 +140,68 @@ class ReconciliationPlanTests(unittest.TestCase):
 
 class GitHubAncestryTests(unittest.TestCase):
     older, newer = "a" * 40, "c" * 40
+
+    def cached_client(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        client = reconcile.GitHub(token="", ancestry_cache=Path(temp.name) / "cache.json")
+        client.ancestry_cache.record(self.older, "b" * 40, True)
+        client.ancestry_cache.record("b" * 40, self.newer, True)
+        return client
+
+    def test_planner_skips_only_proven_reverse_tip_queries_without_recording_them(self):
+        client = self.cached_client()
+        cache = client.ancestry_cache
+        before = cache.path.read_bytes()
+        with patch.object(reconcile.GitHub, "dev_head", return_value=self.newer), \
+             patch.object(reconcile.GitHub, "get_json", side_effect=AssertionError("unnecessary compare")), \
+             patch("sys.stdout", new_callable=StringIO) as output:
+            code = reconcile.main(["plan", "--ancestry-cache", str(cache.path),
+                                   "--releases-file", str(FIXTURES / "reconciliation/releases.json"),
+                                   "--history", str(FIXTURES / "reconciliation/library-history.v1.json"),
+                                   "--output", str(cache.path.parent)])
+        self.assertEqual(code, 0)
+        expected = reconcile.plan_releases(RELEASES, HISTORY, EMPTY_RECEIPTS, linear_ancestry, self.newer)
+        self.assertEqual(json.loads(output.getvalue()), expected)
+        self.assertEqual(cache.path.read_bytes(), before)
+        self.assertIsNone(cache.get(self.newer, self.older))
+        with patch.object(client, "get_json", return_value={"status": "behind"}) as api:
+            compare = client.ancestry_for(HISTORY)
+            self.assertFalse(compare(self.newer, self.older))
+            self.assertTrue(compare(self.older, self.older))
+            api.assert_not_called()
+            self.assertFalse(compare(self.newer, "b" * 40))
+            api.assert_called_once_with(f"compare/{self.newer}...{'b' * 40}?per_page=1")
+
+    def test_no_forward_path_still_checks_the_reverse_and_rejects_a_divergent_tip(self):
+        client = self.cached_client()
+        other, head = "d" * 40, "e" * 40
+        for a, b in [(self.newer, head), (other, head)]:
+            client.ancestry_cache.record(a, b, True)
+        client.ancestry_cache.record(self.older, other, False)
+        with patch.object(client, "get_json", return_value={"status": "diverged"}) as api:
+            with self.assertRaisesRegex(ValueError, "diverges from the archived tip"):
+                reconcile.plan_releases([dict(RELEASES[0], target_commitish=other)], HISTORY,
+                                        EMPTY_RECEIPTS, client.ancestry_for(HISTORY), head)
+            api.assert_called_once_with(f"compare/{other}...{self.older}?per_page=1")
+
+    def test_same_tip_stays_blocked_and_a_rewritten_head_still_requires_fresh_evidence(self):
+        client = self.cached_client()
+        same = dict(RELEASES[0], target_commitish=self.older)
+        compare = client.ancestry_for(HISTORY)
+        plan = reconcile.plan_releases([same], HISTORY, EMPTY_RECEIPTS, compare, self.newer)
+        self.assertEqual(plan["selected"], [])
+        self.assertEqual(plan["blocked"][0]["reason"], "source_at_or_before_archived_tip")
+        with patch.object(client, "get_json", return_value={"status": "diverged"}) as api:
+            with self.assertRaisesRegex(ValueError, "not an ancestor of dev"):
+                reconcile.plan_releases([RELEASES[0]], HISTORY, EMPTY_RECEIPTS, compare, "d" * 40)
+            api.assert_called_once_with(f"compare/{self.newer}...{'d' * 40}?per_page=1")
+
+    def test_conflicting_paths_fail_before_a_tip_exclusion_can_select_a_release(self):
+        client = self.cached_client()
+        client.ancestry_cache.record(self.older, self.newer, False)
+        with self.assertRaisesRegex(ValueError, "conflicting ancestry"):
+            client.ancestry_for(HISTORY)
 
     def diff_error(self):
         from urllib.error import HTTPError

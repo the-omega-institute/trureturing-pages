@@ -2,6 +2,17 @@ use pages_publication_control::release_inventory;
 use std::io::{Read, Write};
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if let [command, tip] = args.as_slice()
+        && command == "tip-exclusions"
+    {
+        let pairs = release_inventory::tip_exclusions(tip, std::io::stdin().lock())?;
+        serde_json::to_writer(std::io::stdout().lock(), &pairs)?;
+        return Ok(());
+    }
+    if !args.is_empty() {
+        return Err("unknown release inventory command".into());
+    }
     // Credentials travel through stdin, never command arguments or diagnostics.
     let mut input = String::new();
     std::io::stdin()
