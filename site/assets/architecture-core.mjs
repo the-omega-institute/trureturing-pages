@@ -228,6 +228,7 @@ export function validateSnapshot(snapshot) {
   )
     throw new Error("Invalid architecture snapshot.");
   const ids = new Map();
+  const domains = new Set();
   for (const node of snapshot.nodes) {
     if (
       typeof node.id !== "string" ||
@@ -238,6 +239,7 @@ export function validateSnapshot(snapshot) {
     )
       throw new Error("Invalid architecture node identity.");
     ids.set(node.id, ids.size);
+    domains.add(node.domain);
     for (const key of ["direct", "reach", "coverage", "depth"])
       if (!Number.isSafeInteger(node[key]) || node[key] < 0)
         throw new Error("Invalid architecture metric.");
@@ -253,21 +255,23 @@ export function validateSnapshot(snapshot) {
       ) > 1e-12
     )
       throw new Error("Inconsistent architecture reach.");
-    if (
-      !Array.isArray(node.domains) ||
-      node.domains.length !== node.coverage ||
-      new Set(node.domains.map((d) => d[0])).size !== node.domains.length ||
-      node.domains.some(
-        (d) =>
-          typeof d[0] !== "string" || !Number.isSafeInteger(d[1]) || d[1] <= 0,
-      ) ||
-      node.domains.reduce((sum, d) => sum + d[1], 0) !== node.reach
-    )
+    if (!Array.isArray(node.domains) || node.domains.length !== node.coverage)
+      throw new Error("Inconsistent domain distribution.");
+    // Most modules cover zero or one domain. Only larger distributions
+    // need a set to reject duplicate names.
+    const names = node.coverage > 1 ? new Set() : null;
+    let total = 0;
+    for (const pair of node.domains) {
+      if (typeof pair?.[0] !== "string" || names?.has(pair[0]) ||
+          !Number.isSafeInteger(pair[1]) || pair[1] <= 0)
+        throw new Error("Inconsistent domain distribution.");
+      names?.add(pair[0]);
+      total += pair[1];
+    }
+    if (total !== node.reach)
       throw new Error("Inconsistent domain distribution.");
   }
-  if (
-    snapshot.domain_count !== new Set(snapshot.nodes.map((n) => n.domain)).size
-  )
+  if (snapshot.domain_count !== domains.size)
     throw new Error("Inconsistent domain count.");
   if (snapshot.dependency_edges !== undefined)
     checkDependencies(snapshot.nodes, snapshot.dependency_edges, ids);
@@ -365,21 +369,71 @@ export async function sha256(input) {
   );
 }
 
+// Some browsers hash large buffers on the calling thread. Overlap that work
+// with parsing earlier observations. Keep the original bytes until verified so
+// a blocked or interrupted worker can always fall back to the same Web Crypto
+// operation without a second download.
+function historyDigests() {
+  let worker;
+  const pending = new Map();
+  function stop(error) {
+    worker?.terminate();
+    worker = null;
+    for (const {bytes, resolve, reject} of pending.values()) {
+      if (error) reject(error);
+      else resolve(sha256(bytes));
+    }
+    pending.clear();
+  }
+  if (typeof Worker === "function") {
+    try {
+      worker = new Worker(new URL("./architecture-digest-worker.mjs", import.meta.url), {type: "module"});
+      worker.onerror = event => {
+        event.preventDefault();
+        stop();
+      };
+      worker.onmessageerror = () => stop();
+      worker.onmessage = ({data}) => {
+        const task = pending.get(data?.position);
+        if (!task || typeof data.digest !== "string" || !DIGEST.test(data.digest)) return stop();
+        pending.delete(data.position);
+        task.resolve(data.digest);
+      };
+    } catch {
+      stop();
+    }
+  }
+  return {
+    digest(bytes, position) {
+      if (!worker) return sha256(bytes);
+      return new Promise((resolve, reject) => {
+        pending.set(position, {bytes, resolve, reject});
+        try {
+          worker.postMessage({bytes, position});
+        } catch {
+          stop();
+        }
+      });
+    },
+    stop,
+  };
+}
+
 // The full history repeats millions of immutable labels, distributions and
 // import pairs. Share only equal values within a single verified history.
 // Release-specific counters (including the normalized share) stay separate.
 function historyPool() {
   const labels = new Map(), distributions = new Map(), imports = new Map();
   function reuse(table, key, value) {
-    if (!table.has(key)) {
-      // A consumer cannot edit another observation through a shared pair.
-      if (Array.isArray(value)) {
-        for (const pair of value) if (Array.isArray(pair)) Object.freeze(pair);
-        Object.freeze(value);
-      }
-      table.set(key, value);
+    const existing = table.get(key);
+    if (existing !== undefined) return existing;
+    // A consumer cannot edit another observation through a shared pair.
+    if (Array.isArray(value)) {
+      for (const pair of value) if (Array.isArray(pair)) Object.freeze(pair);
+      Object.freeze(value);
     }
-    return table.get(key);
+    table.set(key, value);
+    return value;
   }
   return snapshot => {
     for (const node of snapshot.nodes) {
@@ -392,8 +446,12 @@ function historyPool() {
     if (!edges) return;
     for (let i = 0; i < edges.length; i++) {
       const [from, to] = edges[i];
-      if (!imports.has(from)) imports.set(from, new Map());
-      edges[i] = reuse(imports.get(from), to, edges[i]);
+      let targets = imports.get(from);
+      if (!targets) {
+        targets = new Map();
+        imports.set(from, targets);
+      }
+      edges[i] = reuse(targets, to, edges[i]);
     }
   };
 }
@@ -424,6 +482,7 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
   const snapshots = new Array(entries.length);
   const controller = new AbortController();
   const share = entries.length > 2 ? historyPool() : null;
+  const digests = entries.length > 2 ? historyDigests() : null;
   let next = 0;
   let failure;
   // Keep eight reads occupied without waiting for the slowest item in a batch.
@@ -436,7 +495,10 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
         const file = await archiveFetch(base, entry.path, { signal: controller.signal });
         if (!file.ok) throw new Error(`Architecture snapshot HTTP ${file.status}`);
         const bytes = await file.arrayBuffer();
-        if ((await sha256(bytes)) !== entry.digest)
+        if (failure) return;
+        const digest = await (digests ? digests.digest(bytes, position) : sha256(bytes));
+        if (failure) return;
+        if (digest !== entry.digest)
           throw new Error("Architecture snapshot digest mismatch.");
         const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         const snapshot = validateSnapshot(JSON.parse(text));
@@ -451,11 +513,13 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
         if (!failure) {
           failure = error;
           controller.abort();
+          digests?.stop(error);
         }
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(8, entries.length) }, readSnapshots));
+  digests?.stop();
   if (failure) throw failure;
   return snapshots;
 }

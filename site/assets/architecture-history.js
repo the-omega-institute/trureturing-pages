@@ -1,7 +1,7 @@
 import { archivedNodeURL } from './library-routes.mjs';
 import { SUBJECTS } from './mathematical-subjects.mjs';
 import { t } from './i18n.mjs';
-import { growthHistory } from './evolution-growth.mjs?v=history-v2';
+import { growthHistory, historyModules } from './evolution-growth.mjs?v=history-v3';
 import { mountGrowth } from './evolution-growth-view.mjs';
 import { mountReleaseChanges } from './evolution-changes.mjs';
 import { annotateScene, readableName, groupContext, releaseInsights } from "./evolution-labels.mjs";
@@ -10,7 +10,7 @@ import {
   loadHistory,
   snapshotFromGraph,
   sha256,
-} from "./architecture-core.mjs?v=history-v2";
+} from "./architecture-core.mjs?v=history-v3";
 import {
   metricFacts,
   domainDistribution,
@@ -443,19 +443,9 @@ document.addEventListener("visibilitychange", () => {
     ),
   );
   growth = growthHistory(snapshots);
-  // dependencyScene uses only the union of (domain, depth, id) slots.
-  // Retain moves across releases without rescanning every repeated module per frame.
-  const slots = new Map();
-  for (const snapshot of snapshots) {
-    for (const node of snapshot.nodes) {
-      const key = JSON.stringify([node.domain, node.depth, node.id]);
-      if (!slots.has(key)) slots.set(key, node);
-    }
-  }
-  universe = [...slots.values()];
-  const byId = new Map();
-  snapshots.forEach((s) => s.nodes.forEach((n) => byId.set(n.id, n)));
-  nodes = [...byId.values()].sort(
+  const modules = historyModules(snapshots);
+  universe = modules.universe;
+  nodes = modules.latest.sort(
     (a, b) => b[metric] - a[metric] || a.id.localeCompare(b.id),
   );
   $("#evolution-search").disabled = false;

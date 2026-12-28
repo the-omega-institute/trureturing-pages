@@ -2,6 +2,24 @@ import {comparisonKey} from './architecture-core.mjs?v=archive-storage-v1';
 import {familyFor} from './atlas-public-core.mjs';
 import {SUBJECTS, subjectFor} from './mathematical-subjects.mjs';
 
+// Search uses the most recent occurrence of each ID, including retired ones.
+// Layout uses the first occupant of every (domain, depth, ID) slot. Most
+// observations only update metrics, so construct a key only on first use or
+// a move. A return to an earlier slot still keeps its original occupant.
+export function historyModules(snapshots) {
+  const latest = new Map(), slots = new Map();
+  for (const snapshot of snapshots) {
+    for (const node of snapshot.nodes) {
+      const prior = latest.get(node.id);
+      latest.set(node.id, node);
+      if (prior && prior.domain === node.domain && prior.depth === node.depth) continue;
+      const key = JSON.stringify([node.domain, node.depth, node.id]);
+      if (!slots.has(key)) slots.set(key, node);
+    }
+  }
+  return { latest: [...latest.values()], universe: [...slots.values()] };
+}
+
 // Each cohort is created once, at its first archived appearance. Topic placement
 // is a display aid; every connecting edge retains actual module import pairs.
 export function growthHistory(snapshots) {

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  HISTORY_SCHEMA,
   analyzeArchitecture,
   rankedNodes,
   snapshotFromGraph,
@@ -134,6 +135,25 @@ test("history verifies counters independently of node ordering and repeated path
   const legacy = structuredClone(snapshot);
   delete legacy.dependency_edges;
   assert.equal(validateSnapshot(legacy), legacy);
+});
+
+test("history validates empty, single and multiple domain distributions", () => {
+  const snapshot = snapshotFromGraph(graph(), digest("b"));
+  for (const [id, domains] of [
+    ["A", [["Quantum", 2], ["Quantum", 1]]],
+    ["A", [["Quantum", 1], ["Digit", 1]]],
+    ["A", [["Quantum", 3], ["Digit", 0]]],
+    ["B", [[null, 1]]],
+    ["B", [["Quantum", 0.5]]],
+    ["B", [null]],
+    ["D", [["Quantum", 1]]],
+  ]) {
+    const bad = structuredClone(snapshot);
+    bad.nodes.find(node => node.id === id).domains = domains;
+    assert.throws(() => validateSnapshot(bad), /distribution/);
+  }
+  snapshot.domain_count++;
+  assert.throws(() => validateSnapshot(snapshot), /domain count/);
 });
 
 test("history retains exact release values when reusing repeated imports and labels", async t => {
@@ -444,4 +464,70 @@ test('a corrupt history snapshot cancels outstanding reads and returns its origi
   await assert.rejects(loadHistory('https://example.test/',index.current_truth_release_digest,entries.at(-1).atlas_graph_digest),/digest mismatch/);
   assert.deepEqual(requested,[0,1,2,3,4,5,6,7]);
   assert.deepEqual(cancelled.sort(),[1,2,3,4,5,6,7]);
+});
+
+test("full history verifies out-of-order worker results and recovers blocked hashing locally", async t => {
+  const files = new Map(), entries = [], snapshots = [];
+  for (const release of "abc") {
+    const value = graph(release);
+    const snapshot = snapshotFromGraph(value, await sha256(JSON.stringify(value)));
+    const text = JSON.stringify(snapshot), key = await sha256(text);
+    const path = `data/architecture/${key.slice(7)}.json`;
+    entries.push({path, digest:key, truth_release_digest:snapshot.truth_release_digest,
+      atlas_graph_digest:snapshot.atlas_graph_digest});
+    snapshots.push(snapshot);
+    files.set("/" + path, text);
+  }
+  const base = "https://worker.test/";
+  const index = {schema_version:HISTORY_SCHEMA, current_truth_release_digest:digest("c"), entries};
+  let mode, reads = 0, started = 0, terminated = 0;
+  const original = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "Worker", original);
+    else delete globalThis.Worker;
+  });
+  class DigestWorker {
+    tasks = [];
+    constructor() {
+      if (mode === "blocked") throw new Error("Worker not allowed");
+      started++;
+    }
+    postMessage(task) {
+      if (mode === "send") throw new Error("Cannot clone message");
+      this.tasks.push(task);
+      if (this.tasks.length !== 3) return;
+      queueMicrotask(async () => {
+        if (mode === "crash") return this.onerror({preventDefault() {}});
+        if (mode === "unreadable") return this.onmessageerror();
+        if (mode === "invalid") return this.onmessage({data:{position:0, digest:null}});
+        if (mode === "unknown") return this.onmessage({data:{position:8, digest:digest("d")}});
+        if (mode === "mismatch") return this.onmessage({data:{position:1, digest:digest("d")}});
+        for (const {bytes, position} of this.tasks.reverse())
+          this.onmessage({data:{position, digest:await sha256(bytes)}});
+      });
+    }
+    terminate() { terminated++; }
+  }
+  Object.defineProperty(globalThis, "Worker", {value:DigestWorker, configurable:true});
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.pathname.endsWith("pages-archive-locations.v1.json")) return new Response("", {status:404});
+    if (url.pathname.endsWith("architecture-history.v1.json")) return Response.json(index);
+    reads++;
+    return new Response(files.get(url.pathname));
+  });
+  const read = options => loadHistory(base, digest("c"), entries.at(-1).atlas_graph_digest, options);
+  assert.deepEqual(await read({limit:2}), snapshots.slice(-2));
+  assert.equal(started, 0);
+  for (mode of ["reverse", "blocked", "send", "crash", "unreadable", "invalid", "unknown", "mismatch"]) {
+    reads = 0;
+    if (mode === "mismatch") await assert.rejects(read(), /digest mismatch/);
+    else assert.deepEqual(await read(), snapshots, mode);
+    assert.equal(reads, 3);
+    assert.equal(terminated, started);
+  }
+  assert.equal(started, 7);
+  mode = "crash";
+  files.set("/" + entries[1].path, "{}");
+  await assert.rejects(read(), /digest mismatch/);
+  assert.equal(terminated, started);
 });
