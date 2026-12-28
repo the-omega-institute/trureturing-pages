@@ -11,7 +11,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use std::{cell::Cell, collections::BTreeMap, fs, io::Read, path::Path, time::Duration};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Read,
+    path::Path,
+    time::Duration,
+};
 
 pub const MAP_PATH: &str = "data/pages-archive-locations.v1.json";
 const INDEX_PATH: &str = "archive-index.v1.json";
@@ -19,8 +26,10 @@ const ARCHIVE_REF: &str = "notes/pages-archives";
 const SCHEMA: &str = "pages-archive-locations.v1";
 const PUBLIC_CAP: u64 = 1_000_000_000;
 const OBJECT_CAP: u64 = 100_000_000;
-pub(crate) const MAP_CAP: u64 = 8 * 1024 * 1024;
-const ARCHIVE_OBJECT_CAP: usize = 20_000;
+// Covers the longest valid object paths and the complete gzip catalog.
+pub(crate) const MAP_CAP: u64 = 12 * 1024 * 1024;
+const ARCHIVE_OBJECT_CAP: usize = 32_000;
+const CATALOG_CAP: usize = 10_000;
 const BATCH_CAP: u64 = 256 * 1024 * 1024;
 
 fn hex(value: &str, length: usize) -> bool {
@@ -85,7 +94,7 @@ impl Locations {
                 return Err("invalid archive location binding".into());
             }
         }
-        if self.public_inputs.len() > 10000 {
+        if self.public_inputs.len() > CATALOG_CAP {
             return Err("public input catalog exceeds bound".into());
         }
         for (digest, item) in &self.public_inputs {
@@ -246,9 +255,15 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
                 .unwrap_or_default()
                 .to_string(),
         );
-        let map = read_url_metered(&client, url.as_str(), MAP_CAP, true, &transferred)?
-            .map(|raw| public_inputs::Inputs::decode(&raw))
-            .transpose()?;
+        let map = read_url_metered(
+            &client,
+            url.as_str(),
+            public_inputs::MAP_CAP,
+            true,
+            &transferred,
+        )?
+        .map(|raw| public_inputs::Inputs::decode(&raw))
+        .transpose()?;
         if let Some(evidence) = map.as_ref().and_then(|map| map.multipart(path)) {
             let mut raw = Vec::new();
             let mut total = transferred.get();
@@ -387,7 +402,7 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, SiteB
     let inventory = walk(site)?;
     let mut public_files = vec![];
     let mut directories = BTreeMap::<String, u64>::new();
-    let mut routes = std::collections::BTreeSet::new();
+    let mut routes = BTreeSet::new();
     for (path, bytes) in &inventory {
         if let Some(release) = public_inputs::frozen(path) {
             if routes.insert(release) {
@@ -551,6 +566,60 @@ fn sha(value: &Value) -> Result<String, String> {
         .map(str::to_string)
         .ok_or("invalid archive Git SHA".into())
 }
+// GitHub truncates recursive tree responses at 7 MB. The archive has a
+// fixed layout, so read at most the root, data/ and five verified subtrees.
+fn tree_files(
+    root: String,
+    mut read: impl FnMut(&str) -> Result<Value, String>,
+) -> Result<BTreeMap<String, TreeFile>, String> {
+    let mut pending = vec![(String::new(), root)];
+    let mut directories = BTreeSet::new();
+    let mut files = BTreeMap::new();
+    while let Some((prefix, tree)) = pending.pop() {
+        let value = read(&tree)?;
+        if value["truncated"] != false || value["sha"] != tree {
+            return Err("incomplete or mismatched archive Git tree".into());
+        }
+        for item in value["tree"].as_array().ok_or("archive Git tree missing")? {
+            let name = item["path"].as_str().ok_or("archive tree path missing")?;
+            if name.is_empty() || name.contains('/') {
+                return Err("invalid archive Git tree entry name".into());
+            }
+            let path = format!("{prefix}{name}");
+            if item["type"] == "tree"
+                && item["mode"] == "040000"
+                && (path == "data"
+                    || (prefix == "data/" && archive_cache::DIRECTORIES.contains(&name)))
+            {
+                if !directories.insert(path.clone()) {
+                    return Err("duplicate archive Git directory".into());
+                }
+                pending.push((format!("{path}/"), sha(&item["sha"])?));
+                continue;
+            }
+            if item["type"] != "blob"
+                || item["mode"] != "100644"
+                || path != INDEX_PATH && archive_cache::coordinate(&path).is_err()
+            {
+                return Err("foreign file in Pages archive reference".into());
+            }
+            let bytes = item["size"]
+                .as_u64()
+                .filter(|v| *v > 0 && *v <= OBJECT_CAP)
+                .ok_or("invalid archive Git file size")?;
+            let file = TreeFile {
+                blob: sha(&item["sha"])?,
+                bytes,
+            };
+            if files.insert(path, file).is_some() {
+                return Err("duplicate archive Git file".into());
+            }
+        }
+    }
+    check_object_count(files.len() - usize::from(files.contains_key(INDEX_PATH)))?;
+    Ok(files)
+}
+
 fn load(api: &Api) -> Result<State, String> {
     let Some(reference) = api.call(Method::GET, &format!("git/ref/{ARCHIVE_REF}"), None, true)?
     else {
@@ -564,39 +633,9 @@ fn load(api: &Api) -> Result<State, String> {
     let head = sha(&reference["object"]["sha"])?;
     let commit = api.required(Method::GET, &format!("git/commits/{head}"), None)?;
     let tree = sha(&commit["tree"]["sha"])?;
-    let value = api.required(Method::GET, &format!("git/trees/{tree}?recursive=1"), None)?;
-    if value["truncated"] != false {
-        return Err("incomplete archive Git tree".into());
-    }
-    let mut files = BTreeMap::new();
-    for item in value["tree"].as_array().ok_or("archive Git tree missing")? {
-        let path = item["path"].as_str().ok_or("archive tree path missing")?;
-        if item["type"] == "tree"
-            && (path == "data"
-                || crate::archive_cache::DIRECTORIES
-                    .iter()
-                    .any(|folder| path == format!("data/{folder}")))
-        {
-            continue;
-        }
-        if item["type"] != "blob"
-            || item["mode"] != "100644"
-            || path != INDEX_PATH && archive_cache::coordinate(path).is_err()
-        {
-            return Err("foreign file in Pages archive reference".into());
-        }
-        let bytes = item["size"]
-            .as_u64()
-            .filter(|v| *v > 0 && *v <= OBJECT_CAP)
-            .ok_or("invalid archive Git file size")?;
-        files.insert(
-            path.into(),
-            TreeFile {
-                blob: sha(&item["sha"])?,
-                bytes,
-            },
-        );
-    }
+    let files = tree_files(tree, |id| {
+        api.required(Method::GET, &format!("git/trees/{id}"), None)
+    })?;
     let (locations, index_raw) = if let Some(index) = files.get(INDEX_PATH) {
         let value = api.required(Method::GET, &format!("git/blobs/{}", index.blob), None)?;
         if value["encoding"] != "base64" {
@@ -1058,23 +1097,106 @@ mod tests {
         assert!(pending(&local, &saved).is_err());
     }
     #[test]
-    fn archive_index_round_trips_a_catalog_above_the_previous_object_bound() {
+    fn archive_walk_uses_only_pinned_directories_and_requires_complete_trees() {
+        let root = "a".repeat(40);
+        let data = "b".repeat(40);
+        let library = "c".repeat(40);
+        let blob = "d".repeat(40);
+        let name = format!("{}.json.gz", "f".repeat(64));
+        let trees = BTreeMap::from([
+            (
+                root.clone(),
+                json!({"sha":root, "truncated":false, "tree":[
+                    {"type":"tree", "mode":"040000", "path":"data", "sha":data},
+                    {"type":"blob", "mode":"100644", "path":INDEX_PATH, "sha":blob, "size":350}
+                ]}),
+            ),
+            (
+                data.clone(),
+                json!({"sha":data, "truncated":false, "tree":[
+                    {"type":"tree", "mode":"040000", "path":"library", "sha":library}
+                ]}),
+            ),
+            (
+                library.clone(),
+                json!({"sha":library, "truncated":false, "tree":[
+                    {"type":"blob", "mode":"100644", "path":name, "sha":blob, "size":77}
+                ]}),
+            ),
+        ]);
+        let read =
+            |trees: &BTreeMap<String, Value>| tree_files(root.clone(), |id| Ok(trees[id].clone()));
+        let files = read(&trees).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[INDEX_PATH].bytes, 350);
+        let entry = &files[&format!("data/library/{name}")];
+        assert_eq!(entry.blob, blob);
+        assert_eq!(entry.bytes, 77);
+        for (id, pointer, invalid) in [
+            (&root, "/truncated", json!(true)),
+            (&data, "/truncated", Value::Null),
+            (&library, "/truncated", json!(true)),
+            (&library, "/sha", json!(data)),
+            (&data, "/tree/0/path", json!("foreign")),
+            (&root, "/tree/0/path", json!("data/library")),
+            (&library, "/tree/0/mode", json!("120000")),
+            (&library, "/tree/0/sha", json!("bad")),
+            (&library, "/tree/0/size", json!(OBJECT_CAP + 1)),
+        ] {
+            let mut bad = trees.clone();
+            *bad.get_mut(id).unwrap().pointer_mut(pointer).unwrap() = invalid;
+            assert!(read(&bad).is_err(), "{id} {pointer}");
+        }
+        for id in [&root, &library] {
+            let mut bad = trees.clone();
+            let entries = bad.get_mut(id).unwrap()["tree"].as_array_mut().unwrap();
+            entries.push(entries[0].clone());
+            assert!(read(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn archive_index_fits_the_queue_and_the_full_catalog_at_the_object_limit() {
+        // On Dec 28, 14,081 objects already existed. Another 118 queued
+        // releases at 89 new objects each would bring the total to 24,583.
+        let projected_count = 14_081 + 118 * 89;
+        check_object_count(projected_count).unwrap();
         let mut locations = Locations::empty();
-        for n in 0..12_500 {
+        for n in 0..ARCHIVE_OBJECT_CAP {
             let digest = format!("{n:064x}");
+            let path = format!("data/public-inputs/{digest}.json.gz");
+            if n < CATALOG_CAP {
+                let original = format!("sha256:{:064x}", n + ARCHIVE_OBJECT_CAP);
+                locations.public_inputs.insert(
+                    original.clone(),
+                    public_inputs::Payload {
+                        digest: original,
+                        bytes: public_inputs::DECODED_CAP,
+                        artifact: path.clone(),
+                    },
+                );
+            }
             locations.objects.insert(
-                format!("data/library/{digest}.json"),
+                path,
                 Location {
                     commit: "a".repeat(40),
                     blob: "b".repeat(40),
                     digest: format!("sha256:{digest}"),
-                    bytes: 1,
+                    bytes: OBJECT_CAP,
                 },
             );
         }
         let raw = locations.encode().unwrap();
-        assert_eq!(decode_locations(&raw).unwrap().objects, locations.objects);
+        assert!(raw.len() > 8 * 1024 * 1024);
+        let decoded = decode_locations(&raw).unwrap();
+        assert_eq!(decoded.objects, locations.objects);
+        assert_eq!(decoded.public_inputs, locations.public_inputs);
         assert!(check_object_count(ARCHIVE_OBJECT_CAP + 1).is_err());
+        assert!(
+            decode_locations(&vec![b' '; MAP_CAP as usize + 1])
+                .unwrap_err()
+                .contains("exceed bound")
+        );
     }
 
     #[test]
