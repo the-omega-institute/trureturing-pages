@@ -13,9 +13,9 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import sys
-import tempfile
 
 from lib import living_library, reconcile_releases as reconcile
+from lib.native_observation_read import recover_served_pair
 from tools.validate import validate, ValidationError
 
 
@@ -196,6 +196,26 @@ def write_status(output, value):
     (output / "version-status.html").unlink(missing_ok=True)
 
 
+def _observation_inputs(output, previous_url, for_deployment):
+    if not previous_url or for_deployment:
+        return reconcile.read_state(output, previous_url), (None, EMPTY_RECEIPTS)
+    # read_state prefers local files. Only a clean read can prove deployment.
+    live = reconcile.read_deployed_state(previous_url)
+    try:
+        reconcile.validate_receipt_history(*live)
+    except reconcile.ReceiptHistoryMismatch:
+        if previous_url.rstrip("/") != "https://www.trureturing.org":
+            raise
+        live = recover_served_pair(*live)
+        reconcile.validate_receipt_history(*live)
+        print("Confirmed served receipt after re-reading both public indexes", file=sys.stderr)
+    # An empty observation directory has no candidate of its own. Use exactly
+    # the same read for planning and deployment, even during CDN propagation.
+    if any((output / path).exists() for path in (reconcile.HISTORY_PATH, reconcile.RECEIPTS_PATH)):
+        return reconcile.read_state(output, previous_url), live
+    return live, live
+
+
 def refresh_status(output, *, previous_url=None, releases_file=None, ancestry_file=None,
                    for_deployment=False, now=None, stale_after_seconds=STALE_AFTER_SECONDS,
                    failure=None, repository=reconcile.REPOSITORY, ancestry_cache=None, observe_source=False):
@@ -230,13 +250,8 @@ def refresh_status(output, *, previous_url=None, releases_file=None, ancestry_fi
         else:
             ancestry, dev_head = client, client.dev_head()
         stage = "received"
-        history, receipts = reconcile.read_state(output, previous_url)
-        live_history, live_receipts = None, EMPTY_RECEIPTS
-        if previous_url and not for_deployment:
-            # read_state prefers local bytes: an empty directory is necessary
-            # here so staged receipts can never masquerade as served evidence.
-            with tempfile.TemporaryDirectory(prefix="pages-live-status-") as temp:
-                live_history, live_receipts = reconcile.read_state(temp, previous_url)
+        (history, receipts), (live_history, live_receipts) = _observation_inputs(
+            output, previous_url, for_deployment)
         compare = client.ancestry_for(history) if ancestry is client else ancestry.is_ancestor
         value = build_status(releases, history, receipts, compare, dev_head,
                              live_history=live_history, live_receipts=live_receipts, now=now,

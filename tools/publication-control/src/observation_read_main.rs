@@ -2,6 +2,11 @@ use pages_publication_control::observation_read;
 use std::io::{Read, Write};
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--recover-served-pair") {
+        let result = observation_read::recover_served_pair(std::io::stdin().lock())?;
+        serde_json::to_writer(std::io::stdout().lock(), &result)?;
+        return Ok(());
+    }
     let mut input = Vec::new();
     std::io::stdin()
         .take(64 * 1024 + 1)
