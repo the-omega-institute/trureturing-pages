@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from lib import living_library, vertical_smoke
-from lib.native_release_inventory import release_inventory
+from lib.native_release_inventory import release_inventory, tip_exclusions
 
 
 REPOSITORY = "the-omega-institute/trureturing"
@@ -124,6 +124,21 @@ class GitHub:
             self.ancestry_cache.head = head
             self.ancestry_cache.save()
         return head
+
+    def ancestry_for(self, history):
+        """Use the native provider's exact exclusions for this Library tip only."""
+        if not self.ancestry_cache or not self.ancestry_cache.facts or not history:
+            return self.is_ancestor
+        tip = history_entries(history)[-1].get("source_commit")
+        if tip is None:
+            return self.is_ancestor
+        excluded = tip_exclusions(require_oid(tip), self.ancestry_cache.facts)
+
+        def compare(older, newer):
+            if (older, newer) in excluded:
+                return False
+            return self.is_ancestor(older, newer)
+        return compare
 
     @lru_cache(maxsize=None)
     def is_ancestor(self, older, newer):
@@ -731,7 +746,7 @@ def main(argv=None):
                     releases,
                     history,
                     receipts,
-                    ancestry.is_ancestor,
+                    client.ancestry_for(history) if ancestry is client else ancestry.is_ancestor,
                     ancestry.head,
                     args.limit,
                     allow_orphan_receipts=True,

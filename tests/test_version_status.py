@@ -118,6 +118,24 @@ class VersionStatusTests(unittest.TestCase):
             self.assertEqual(value["counts"]["published"], 3)
             self.assertTrue((Path(temp) / status.STATUS_PATH).exists())
 
+    def test_status_reuses_proven_tip_paths_and_preserves_pre_tip_gaps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            current = history("b")
+            deployed = receipts("b")
+            cache = root / "cache.json"
+            client = reconcile.GitHub(token="", ancestry_cache=cache)
+            for a, b, answer in [("a", "b", True), ("b", "c", True), ("b", "a", False), ("c", "a", False)]:
+                client.ancestry_cache.record(a * 40, b * 40, answer)
+            with patch.object(reconcile.GitHub, "releases", return_value=self.releases), \
+                 patch.object(reconcile.GitHub, "dev_head", return_value=self.ancestry.head), \
+                 patch.object(reconcile.GitHub, "get_json", side_effect=AssertionError("unnecessary compare")), \
+                 patch.object(reconcile, "read_state", return_value=(current, deployed)):
+                value = status.refresh_status(root, now=NOW, ancestry_cache=cache, for_deployment=True)
+            self.assertEqual(value, self.build(history=current, receipts=deployed, for_deployment=True))
+            self.assertEqual(value["releases"][0]["halt"]["reason"], "pre-tip-replay-required")
+            self.assertEqual(value["head"]["behind"], 1)
+
     def test_refresh_failure_keeps_last_good_diagnostics_without_public_page(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

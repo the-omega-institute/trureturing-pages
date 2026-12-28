@@ -4,7 +4,12 @@ use crate::public_inputs::digest;
 use reqwest::blocking::Client;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
-use std::{collections::HashSet, fmt, io::Read, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fmt,
+    io::Read,
+    time::Duration,
+};
 
 pub const PAGE_SIZE: usize = 50;
 const SMALL_PAGE_SIZE: usize = 10;
@@ -24,6 +29,75 @@ fn lower_hex(text: &str, len: usize) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// The planner checks each missing source against the Library tip. A proven
+/// path from the tip to another commit rules out exactly the reverse query.
+/// These answers are scoped to this observation and never extend the cache.
+pub fn tip_exclusions(tip: &str, input: impl Read) -> Result<Vec<(String, String)>, String> {
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    if !lower_hex(tip, 40) {
+        return Err("invalid archived tip".into());
+    }
+    let mut raw = Vec::new();
+    input
+        .take(LIMIT + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    if raw.len() as u64 > LIMIT {
+        return Err("ancestry facts exceed size limit".into());
+    }
+    let facts: Vec<(&str, &str, bool)> =
+        serde_json::from_slice(&raw).map_err(|_| "invalid ancestry facts")?;
+    let mut children = BTreeMap::<_, Vec<_>>::new();
+    let mut incoming = BTreeMap::new();
+    let mut negative = BTreeSet::new();
+    for (older, newer, result) in facts {
+        if !lower_hex(older, 40) || !lower_hex(newer, 40) || (older == newer && !result) {
+            return Err("invalid immutable ancestry fact".into());
+        }
+        if !result {
+            negative.insert((older, newer));
+        } else if older != newer {
+            children.entry(older).or_default().push(newer);
+            incoming.entry(older).or_insert(0usize);
+            *incoming.entry(newer).or_default() += 1;
+        }
+    }
+    // Propagate only positive edges in topological order. A cycle, conflicting
+    // pair or explicit denial of a derived tip path invalidates the observation.
+    let mut ready: Vec<_> = incoming
+        .iter()
+        .filter_map(|(&sha, &count)| (count == 0).then_some(sha))
+        .collect();
+    let mut reached = BTreeSet::from([tip]);
+    while let Some(older) = ready.pop() {
+        incoming.remove(older);
+        for newer in children.remove(older).unwrap_or_default() {
+            if negative.contains(&(older, newer)) {
+                return Err("conflicting immutable ancestry facts".into());
+            }
+            if reached.contains(older) {
+                if negative.contains(&(tip, newer)) {
+                    return Err("conflicting ancestry from archived tip".into());
+                }
+                reached.insert(newer);
+            }
+            let degree = incoming.get_mut(newer).ok_or("invalid ancestry graph")?;
+            *degree -= 1;
+            if *degree == 0 {
+                ready.push(newer);
+            }
+        }
+    }
+    if !incoming.is_empty() {
+        return Err("cyclic immutable ancestry facts".into());
+    }
+    reached.remove(tip);
+    Ok(reached
+        .into_iter()
+        .map(|sha| (sha.to_owned(), tip.to_owned()))
+        .collect())
 }
 
 // The release target and even the tag commit can identify the publisher's
@@ -377,6 +451,64 @@ fn observe_consistent(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn exclusions_only_reverse_strict_paths_starting_at_the_archived_tip() {
+        let [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map(|s| s.repeat(40));
+        // a precedes the tip b. d merges c and e, with no evidence b precedes e.
+        let input = json!([
+            [c, d, true],
+            [e, d, true],
+            [b, b, true],
+            [a, b, true],
+            [b, c, true],
+            [e, b, false],
+            [d, f, false],
+            [d, b, false]
+        ])
+        .to_string();
+        assert_eq!(
+            tip_exclusions(&b, input.as_bytes()).unwrap(),
+            [(c.clone(), b.clone()), (d, b.clone())]
+        );
+        assert!(tip_exclusions(&f, input.as_bytes()).unwrap().is_empty());
+        assert!(tip_exclusions(&b, b"[]".as_slice()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ancestry_conflicts_or_cycles_produce_no_exclusions() {
+        let [a, b, c] = ["a", "b", "c"].map(|s| s.repeat(40));
+        for invalid in [
+            json!([[a, a, false]]),
+            json!([[a, b, true], [a, b, false]]),
+            json!([[a, b, true], [b, c, true], [a, c, false]]),
+            json!([[a, b, true], [b, c, true], [c, a, true]]),
+            json!([[a, b, true], [b, c, true], [c, b, true]]),
+        ] {
+            assert!(tip_exclusions(&a, invalid.to_string().as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn ancestry_input_requires_bounded_boolean_facts_on_full_commit_ids() {
+        let tip = "a".repeat(40);
+        assert!(tip_exclusions("dev", b"[]".as_slice()).is_err());
+        assert!(tip_exclusions(&tip, [0xff].as_slice()).is_err());
+        for invalid in [
+            json!([[tip, "dev", true]]),
+            json!([["B".repeat(40), tip, false]]),
+            json!([[tip, tip, 1]]),
+            json!([[tip, tip, true, null]]),
+        ] {
+            assert!(tip_exclusions(&tip, invalid.to_string().as_bytes()).is_err());
+        }
+        let oversized = std::io::repeat(b' ');
+        assert!(
+            tip_exclusions(&tip, oversized)
+                .unwrap_err()
+                .contains("size limit")
+        );
+    }
 
     fn publication() -> Value {
         json!({"schema":"truth-release-publication.v1","source_commit":"b".repeat(40),

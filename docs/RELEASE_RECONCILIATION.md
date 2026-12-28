@@ -504,6 +504,10 @@ Only comparisons of two full commit SHAs are reused; dev HEAD, release listings,
 workflow metadata, and served ledgers remain fresh reads. Positive ancestry facts
 can establish transitive ancestry when dev advances. Negative facts apply only
 to the exact compared pair; a force push cannot establish a new positive path.
+For one observation, the Rust reader uses proven paths from the current Library
+tip to rule out the reverse comparisons for its strict descendants. It never
+writes these deductions to the cache. A missing path leaves the comparison
+unresolved and the planner still checks for earlier releases and forks.
 
 GitHub caches are evictable. An interrupted build without a complete checkpoint,
 an evicted checkpoint, or a generation input revision may require
