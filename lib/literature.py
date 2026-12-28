@@ -4,8 +4,11 @@ from urllib.parse import quote, urlsplit, urlunsplit, unquote
 
 from markdown_it import MarkdownIt
 
-MARKDOWN = MarkdownIt('commonmark')
-CITATION = re.compile(r'^\*(Citation|Acknowledgement)\.\* (.+) \((\d{4})\)\. \*(.+)\*\. (?:DOI: \[([^\]]+)\]\(https://doi\.org/[^\s]+\)|URL: <([^>]+)>)\.$')
+# The block parser supplies heading boundaries and raw inline token content.
+# Attribution never consumes the child tokens for emphasis, links or images.
+MARKDOWN = MarkdownIt('commonmark').disable(['inline', 'text_join'])
+CITATION_MARKER = re.compile(r'\*(Citation|Acknowledgement)\.\*')
+CITATION = re.compile(r'^' + CITATION_MARKER.pattern + r' (.+) \((\d{4})\)\. \*(.+)\*\. (?:DOI: \[([^\]]+)\]\(https://doi\.org/[^\s]+\)|URL: <([^>]+)>)\.$')
 FORMALIZATION = re.compile(r'^\*Formalization\.\* `([^`]+)`')
 
 
@@ -60,6 +63,10 @@ def literature_identity(url, *, url_source=False):
 
 
 def parse_citations(text):
+    # A marker is necessary but insufficient. CommonMark still determines
+    # whether it belongs to real prose or to a fenced or indented example.
+    if not CITATION_MARKER.search(text):
+        return []
     citations, declaration = [], None
     for token in MARKDOWN.parse(text):
         if token.type == 'heading_open':
