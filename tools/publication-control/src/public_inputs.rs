@@ -12,6 +12,7 @@ use std::{
 };
 
 pub const MAP_PATH: &str = "data/pages-public-inputs.v1.json";
+pub(crate) const MAP_CAP: u64 = 4 * 1024 * 1024;
 pub const DECODED_CAP: u64 = 512 * 1024 * 1024;
 pub const EVIDENCE: &str = "data/atlas-lean-evidence.v1.json";
 pub const TRUTH_EXPORT: &str = "data/truth-export.v1.json";
@@ -223,7 +224,7 @@ impl Inputs {
         }
     }
     pub fn decode(raw: &[u8]) -> Result<Self, String> {
-        if raw.len() > 4 * 1024 * 1024 {
+        if raw.len() as u64 > MAP_CAP {
             return Err("public input map exceeds bound".into());
         }
         let value: Self = serde_json::from_slice(raw).map_err(|_| "invalid public input JSON")?;
@@ -254,7 +255,7 @@ impl Inputs {
         self.validate()?;
         let mut raw = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         raw.push(b'\n');
-        if raw.len() > 4 * 1024 * 1024 {
+        if raw.len() as u64 > MAP_CAP {
             return Err("public input map exceeds bound".into());
         }
         Ok(raw)
@@ -357,6 +358,10 @@ fn prepare_bounded(
     }
     Ok((result, catalog, compressed))
 }
+pub(crate) fn adapter_tag(path: &str) -> String {
+    let prefix = "../".repeat(path.bytes().filter(|c| *c == b'/').count());
+    format!("<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>")
+}
 pub fn inject_html(raw: &[u8], path: &str) -> Result<Vec<u8>, String> {
     if let Some(key) = path
         .strip_prefix("assets/result-cards/")
@@ -382,10 +387,7 @@ pub fn inject_html(raw: &[u8], path: &str) -> Result<Vec<u8>, String> {
     let Some(at) = at else {
         return Ok(raw.to_vec());
     };
-    let prefix = "../".repeat(path.bytes().filter(|c| *c == b'/').count());
-    let tag = format!(
-        "<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>"
-    );
+    let tag = adapter_tag(path);
     Ok(format!("{}{}{}", &text[..at], tag, &text[at..]).into_bytes())
 }
 

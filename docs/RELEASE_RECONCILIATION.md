@@ -418,6 +418,14 @@ polling timeout cannot extend GitHub's service limit. The Rust archive publisher
 checks the public site's byte count before writing remote objects and enforces
 the 1,000,000,000-byte limit before upload.
 
+For planning and publication, `public_bytes` counts the public content before
+the two generated maps and the HTML adapter. `public_upper_bound_bytes` adds
+the archive location map's 8 MiB maximum, the public input map's 4 MiB maximum
+and at most one adapter tag per public HTML file at its actual directory depth.
+The publisher replaces both maps, so their presence in a retry or staging input
+does not consume a second reserve. Staging validates both maps and reports the
+actual `public_bytes` written, including both maps and the injected tags.
+
 Content-addressed Library and Architecture objects are appended to the isolated
 `refs/notes/pages-archives` Git reference in this repository. Ordinary development
 branch fetches do not fetch this reference or its blobs. Each push contains at
@@ -430,7 +438,7 @@ batch or the final Pages deployment fails.
 When the small root index changes, the publisher retains the verified bytes it
 already read and seeds that one old blob into the final temporary batch. Git can
 then use it as a thin-pack delta base without lazy-fetching history blobs. The
-index remains bounded at 4 MiB; a retry reuses objects from completed batches.
+index remains bounded at 8 MiB. A retry reuses objects from completed batches.
 
 The reference's `archive-index.v1.json` binds each object to its stable commit,
 Git blob, SHA-256 and byte count. The public site carries

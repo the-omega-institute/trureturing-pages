@@ -364,9 +364,26 @@ fn walk(root: &Path) -> Result<Vec<(String, u64)>, String> {
     out.sort();
     Ok(out)
 }
-fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, u64), String> {
+
+#[derive(Debug, Default)]
+struct SiteBudget {
+    content_bytes: u64,
+    adapter_bytes: u64,
+}
+
+impl SiteBudget {
+    // publish() replaces both maps. Reserve their bounded encodings once,
+    // whether the inventory is a fresh build, a retry or the staging input.
+    fn upper_bound(&self) -> u64 {
+        self.content_bytes
+            .saturating_add(self.adapter_bytes)
+            .saturating_add(MAP_CAP + public_inputs::MAP_CAP)
+    }
+}
+
+fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, SiteBudget), String> {
     let mut objects = BTreeMap::new();
-    let mut public_bytes: u64 = 0;
+    let mut budget = SiteBudget::default();
     let inventory = walk(site)?;
     let mut public_files = vec![];
     let mut directories = BTreeMap::<String, u64>::new();
@@ -376,24 +393,37 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, u64),
             if routes.insert(release) {
                 public_inputs::verify_route(site, path)?;
             }
-        } else if archive_cache::coordinate(path).is_err()
+        } else if !matches!(path.as_str(), MAP_PATH | public_inputs::MAP_PATH)
+            && archive_cache::coordinate(path).is_err()
             && !public_inputs::candidate(path, *bytes)
         {
-            public_bytes = public_bytes
+            budget.content_bytes = budget
+                .content_bytes
                 .checked_add(*bytes)
                 .ok_or("Pages byte count overflow")?;
+            // inject_html adds at most one tag. Fragments and immutable
+            // result cards may receive none. The final count uses real bytes.
+            if path.ends_with(".html") {
+                budget.adapter_bytes = budget
+                    .adapter_bytes
+                    .checked_add(public_inputs::adapter_tag(path).len() as u64)
+                    .ok_or("Pages adapter byte count overflow")?;
+            }
             public_files.push((path.clone(), *bytes));
             let prefix = path.split('/').take(2).collect::<Vec<_>>().join("/");
             *directories.entry(prefix).or_default() += bytes;
         }
     }
-    if public_bytes > PUBLIC_CAP - MAP_CAP - 16 * 1024 * 1024 {
+    if budget.upper_bound() > PUBLIC_CAP {
         public_files.sort_by_key(|item| std::cmp::Reverse(item.1));
         let mut directories = directories.into_iter().collect::<Vec<_>>();
         directories.sort_by_key(|item| std::cmp::Reverse(item.1));
         return Err(format!(
-            "Pages site exceeds 1 GB before publication: {public_bytes} bytes; {}",
-            json!({"largest_public_files":public_files.into_iter().take(12).collect::<Vec<_>>(),
+            "Pages preflight upper bound exceeds 1 GB: {}",
+            json!({"public_bytes":budget.content_bytes, "adapter_reserve_bytes":budget.adapter_bytes,
+                "map_reserve_bytes":MAP_CAP + public_inputs::MAP_CAP,
+                "public_upper_bound_bytes":budget.upper_bound(), "public_limit_bytes":PUBLIC_CAP,
+                "largest_public_files":public_files.into_iter().take(12).collect::<Vec<_>>(),
                 "largest_public_directories":directories.into_iter().take(12).collect::<Vec<_>>()})
         ));
     }
@@ -411,7 +441,7 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, u64),
         }
     }
     check_object_count(objects.len())?;
-    Ok((objects, public_bytes))
+    Ok((objects, budget))
 }
 
 fn check_object_count(count: usize) -> Result<(), String> {
@@ -424,10 +454,10 @@ fn check_object_count(count: usize) -> Result<(), String> {
 }
 
 pub fn plan(site: &Path) -> Result<Value, String> {
-    let (objects, public_bytes) = objects(site, false)?;
+    let (objects, budget) = objects(site, false)?;
     Ok(
         json!({"archive_objects":objects.len(),"archive_bytes":objects.values().map(|v|v.bytes).sum::<u64>(),
-        "public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP}),
+        "public_bytes":budget.content_bytes,"public_upper_bound_bytes":budget.upper_bound(),"public_limit_bytes":PUBLIC_CAP}),
     )
 }
 
@@ -683,7 +713,7 @@ pub fn publish(site: &Path) -> Result<Value, String> {
         token: std::env::var("GH_TOKEN").map_err(|_| "archive publication token missing")?,
     };
     let mut state = load(&api)?;
-    let (mut local, public_bytes) = objects(site, true)?;
+    let (mut local, budget) = objects(site, true)?;
     if local.is_empty() {
         return Err("no verified archive objects to publish".into());
     }
@@ -798,7 +828,8 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     public_inputs::replace(site, public_inputs::MAP_PATH, &inputs.encode()?)?;
     Ok(
         json!({"uploaded_objects":uploaded,"reused_objects":local.len()-uploaded,
-        "archive_commit":state.head,"public_bytes":public_bytes,"public_limit_bytes":PUBLIC_CAP,
+        "archive_commit":state.head,"public_bytes":budget.content_bytes,"public_limit_bytes":PUBLIC_CAP,
+        "public_upper_bound_bytes":budget.upper_bound(),
         "compressed_inputs_created":compressed,"public_input_paths":inputs.objects.len()}),
     )
 }
@@ -1175,6 +1206,78 @@ mod tests {
             "a mismatched original must never be omitted"
         );
     }
+    #[test]
+    fn staging_counts_published_maps_once_at_production_size() {
+        // The Dec 28 deployment passed publication but failed staging when the
+        // newly written maps were charged on top of the same planning reserve.
+        let temp = Temporary::new();
+        let site = temp.0.join("site");
+        fs::create_dir_all(site.join("assets")).unwrap();
+        fs::create_dir_all(site.join("data")).unwrap();
+        let adapter = b"adapter";
+        for name in ["public-input-fetch.js", "public-input-fetch.mjs"] {
+            fs::write(site.join("assets").join(name), adapter).unwrap();
+        }
+        let html = b"<html><head></head><body>public</body></html>";
+        fs::write(site.join("index.html"), html).unwrap();
+        let base = 970_039_840;
+        fs::File::create(site.join("content.bin"))
+            .unwrap()
+            .set_len(base - html.len() as u64 - 2 * adapter.len() as u64)
+            .unwrap();
+        let before = plan(&site).unwrap();
+        assert_eq!(before["public_bytes"], base);
+        for (path, mut raw, bytes) in [
+            (MAP_PATH, Locations::empty().encode().unwrap(), 4_978_355),
+            (
+                public_inputs::MAP_PATH,
+                public_inputs::Inputs::empty().encode().unwrap(),
+                8_425,
+            ),
+        ] {
+            raw.resize(bytes, b' ');
+            fs::write(site.join(path), raw).unwrap();
+        }
+        let output = temp.0.join("public");
+        let staged = stage(&site, &output).unwrap();
+        let added = public_inputs::inject_html(html, "index.html")
+            .unwrap()
+            .len()
+            - html.len();
+        assert_eq!(staged["public_bytes"], 975_026_620 + added);
+        assert_eq!(
+            staged["public_bytes"],
+            walk(&output)
+                .unwrap()
+                .iter()
+                .map(|(_, size)| size)
+                .sum::<u64>()
+        );
+        assert_eq!(plan(&site).unwrap(), before);
+    }
+
+    #[test]
+    fn preflight_includes_both_map_caps_and_each_depth_specific_tag_at_the_limit() {
+        let temp = Temporary::new();
+        let mut reserved = MAP_CAP + public_inputs::MAP_CAP;
+        for path in ["index.html", "knowledge/node/example/index.html"] {
+            let html = b"<head></head>";
+            fs::create_dir_all(temp.0.join(path).parent().unwrap()).unwrap();
+            fs::write(temp.0.join(path), html).unwrap();
+            reserved += public_inputs::inject_html(html, path).unwrap().len() as u64;
+        }
+        let file = fs::File::create(temp.0.join("content.bin")).unwrap();
+        file.set_len(PUBLIC_CAP - reserved).unwrap();
+        assert_eq!(
+            plan(&temp.0).unwrap()["public_upper_bound_bytes"],
+            PUBLIC_CAP
+        );
+        file.set_len(PUBLIC_CAP - reserved + 1).unwrap();
+        let error = plan(&temp.0).unwrap_err();
+        assert!(error.contains("upper bound exceeds 1 GB"));
+        assert!(error.contains("\"public_upper_bound_bytes\":1000000001"));
+    }
+
     #[test]
     fn the_official_site_budget_is_checked_before_any_archive_publication() {
         let temp = Temporary::new();
