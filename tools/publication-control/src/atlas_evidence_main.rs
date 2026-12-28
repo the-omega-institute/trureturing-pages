@@ -19,8 +19,10 @@ fn frame(bytes: &[u8], mut output: impl Write) -> Result<(), Box<dyn std::error:
     writeln!(output)?;
     for node in evidence.nodes {
         // Literal line breaks can occur only in whitespace between JSON tokens.
+        // Single-character searches use fast ASCII scans for the common case
+        // of a compact production record with no literal line breaks.
         let row = node.get();
-        if row.contains(['\r', '\n']) {
+        if row.contains('\r') || row.contains('\n') {
             writeln!(output, "{}", row.replace(['\r', '\n'], " "))?;
         } else {
             writeln!(output, "{row}")?;
@@ -62,6 +64,20 @@ mod tests {
             serde_json::from_str::<Value>(lines[2]).unwrap(),
             json!({"declarations":[{"axioms":[]}]})
         );
+    }
+
+    #[test]
+    fn framing_replaces_cr_and_lf_only_outside_json_strings() {
+        for separator in ["\r", "\n", "\r\n"] {
+            let input = format!("{{\"nodes\":[{{{separator}\"name\":\"a\\r\\nb\"}}]}}");
+            let mut out = Vec::new();
+            frame(input.as_bytes(), &mut out).unwrap();
+            let spaces = " ".repeat(separator.len());
+            assert_eq!(
+                out,
+                format!("[{{}},1]\n{{{spaces}\"name\":\"a\\r\\nb\"}}\n").as_bytes()
+            );
+        }
     }
 
     #[test]
