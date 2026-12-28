@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -220,6 +220,50 @@ class VersionStatusTests(unittest.TestCase):
         broken["entries"][0]["library_entry_digest"] = digest("f")
         with self.assertRaises(ValueError):
             self.build(live_receipts=broken)
+
+    def test_receipt_visible_before_history_is_rechecked_as_one_served_pair(self):
+        old, new, ledger = history("a"), history("ab"), receipts("ab")
+        previous = self.build(history=old, receipts=receipts())
+        answers = {status.STATUS_PATH: previous, reconcile.HISTORY_PATH: old,
+                   reconcile.RECEIPTS_PATH: ledger}
+        def remote(base, path, optional=False):
+            return json.dumps(answers[path.split("?")[0]]).encode()
+
+        for response, state, count in [
+            (Mock(returncode=0, stdout=json.dumps({"history": new, "receipts": ledger})), "fresh", 2),
+            (Mock(returncode=1, stderr="indexes still out of sync"), "last-good", 1),
+            (Mock(returncode=0, stdout=json.dumps({"history": old, "receipts": ledger})), "last-good", 1),
+        ]:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temp, \
+                 patch.object(living_library, "read_remote", side_effect=remote) as read, \
+                 patch("lib.native_observation_read.subprocess.run", return_value=response) as command:
+                value = status.refresh_status(Path(temp), releases_file=FIXTURE / "releases.json",
+                    ancestry_file=FIXTURE / "ancestry.json", previous_url="https://www.trureturing.org/",
+                    now="2026-09-14T03:00:00Z")
+                self.assertEqual(value["observation"]["state"], state)
+                self.assertEqual(value["counts"]["deployed"], count)
+                self.assertEqual(value["head"]["behind"], 3 - count)
+                if state == "last-good":
+                    self.assertEqual(value["observed_at"], previous["observed_at"])
+                    self.assertEqual(value["observation"]["halt_stage"], "received")
+                self.assertEqual(read.call_count, 3)  # Previous status, then one history and receipt pair.
+                command.assert_called_once()
+                self.assertIn("--recover-served-pair", command.call_args.args[0])
+                self.assertEqual(json.loads(command.call_args.kwargs["input"]),
+                                 {"history": old, "receipts": ledger})
+
+    def test_inconsistent_local_candidate_cannot_trigger_served_recovery(self):
+        with tempfile.TemporaryDirectory() as temp, patch("lib.native_observation_read.subprocess.run") as run:
+            root = Path(temp)
+            for path, data in [(reconcile.HISTORY_PATH, history("a")), (reconcile.RECEIPTS_PATH, receipts("ab"))]:
+                living_library.write_bytes(root / path, json.dumps(data).encode())
+            with patch.object(living_library, "read_remote", return_value=None):
+                value = status.refresh_status(root, releases_file=FIXTURE / "releases.json",
+                    ancestry_file=FIXTURE / "ancestry.json", previous_url="https://www.trureturing.org/",
+                    now=NOW, for_deployment=True)
+            self.assertEqual(value["observation"]["state"], "unavailable")
+            self.assertIsNone(value["counts"]["deployed"])
+            run.assert_not_called()
 
     def test_production_reader_uses_empty_directory_for_live_receipt_confirmation(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -1,5 +1,5 @@
-//! Retry only bounded, read-only reads of this repository's diagnostic state.
-use reqwest::blocking::Client;
+//! Bounded reads of the diagnostic branch and the public Library indexes.
+use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use std::{io::Read, time::Duration};
 
@@ -54,6 +54,23 @@ fn decode(status: u16, raw: &[u8]) -> Result<Value, ReadError> {
     Ok(json!({"status":200,"value":value}))
 }
 
+fn read_once(request: RequestBuilder) -> Result<Value, ReadError> {
+    let response = request
+        .send()
+        .map_err(|_| ReadError::Transient("diagnostic request failed".into()))?;
+    let status = response.status().as_u16();
+    // Classify the response before reading an unneeded error body.
+    if status != 200 {
+        return decode(status, &[]);
+    }
+    let mut raw = Vec::new();
+    response
+        .take(CAP + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| ReadError::Transient("diagnostic body read interrupted".into()))?;
+    decode(status, &raw)
+}
+
 pub fn fetch(repository: &str, path: &str, token: &str) -> Result<Value, String> {
     if repository != crate::health::PAGES || !matches!(path, REFERENCE | CONTENT) {
         return Err("foreign diagnostic read target".into());
@@ -77,28 +94,238 @@ pub fn fetch(repository: &str, path: &str, token: &str) -> Result<Value, String>
             if !token.is_empty() {
                 request = request.bearer_auth(token);
             }
-            let response = request
-                .send()
-                .map_err(|_| ReadError::Transient("diagnostic request failed".into()))?;
-            let status = response.status().as_u16();
-            // Classify the response before reading an unneeded error body.
-            if status != 200 {
-                return decode(status, &[]);
-            }
-            let mut raw = Vec::new();
-            response
-                .take(CAP + 1)
-                .read_to_end(&mut raw)
-                .map_err(|_| ReadError::Transient("diagnostic body read interrupted".into()))?;
-            decode(status, &raw)
+            read_once(request)
         },
         std::thread::sleep,
+    )
+}
+
+const HISTORY: &str = "data/library-history.v1.json";
+const RECEIPTS: &str = "data/ingestion-receipts.v1.json";
+
+fn matches_receipt(entry: &Value, receipt: &Value) -> bool {
+    receipt["deployed"] == true
+        && receipt["release_digest"].is_string()
+        && receipt["library_entry_digest"].is_string()
+        && entry["truth_release_digest"] == receipt["release_digest"]
+        && entry["digest"] == receipt["library_entry_digest"]
+}
+
+// Only a single trailing deployed receipt can be ahead of the served history
+// after a serialized publication. Never replace a conflict with an older pair.
+fn recover_pair(
+    observed: &Value,
+    mut read: impl FnMut(&str) -> Result<Value, ReadError>,
+    pause: impl FnMut(Duration),
+) -> Result<Value, String> {
+    let history = &observed["history"];
+    let receipts = &observed["receipts"];
+    let prior = history["entries"].as_array().ok_or("missing history")?;
+    let rows = receipts["entries"].as_array().ok_or("missing receipts")?;
+    let (extra, prefix) = rows.split_last().ok_or("empty receipts")?;
+    if history["schema_version"] != "pages-library-history.v1"
+        || receipts["schema_version"] != "pages-ingestion-receipts.v1"
+        || prior.is_empty()
+        || prior.len() != prefix.len()
+        || history["current_truth_release_digest"] != prior[prior.len() - 1]["truth_release_digest"]
+        || extra["deployed"] != true
+        || !prior.iter().zip(prefix).all(|(h, r)| matches_receipt(h, r))
+        || prior.iter().any(|h| {
+            h["truth_release_digest"] == extra["release_digest"]
+                || h["digest"] == extra["library_entry_digest"]
+        })
+    {
+        return Err("receipt mismatch is not a single pending history append".into());
+    }
+    attempts(
+        || {
+            let next = read(HISTORY)?;
+            let ledger = read(RECEIPTS)?;
+            let entries = next["entries"]
+                .as_array()
+                .ok_or_else(|| ReadError::Permanent("missing served history".into()))?;
+            if next["schema_version"] != history["schema_version"]
+                || !entries.starts_with(prior)
+                || ledger != *receipts
+            {
+                return Err(ReadError::Permanent(
+                    "served history or receipts changed".into(),
+                ));
+            }
+            if entries == prior
+                && next["current_truth_release_digest"] == history["current_truth_release_digest"]
+            {
+                return Err(ReadError::Transient(
+                    "served history still trails receipts".into(),
+                ));
+            }
+            if entries.len() != rows.len()
+                || !matches_receipt(&entries[prior.len()], extra)
+                || next["current_truth_release_digest"] != extra["release_digest"]
+            {
+                return Err(ReadError::Permanent(
+                    "conflicting served history append".into(),
+                ));
+            }
+            Ok(json!({"history":next,"receipts":ledger}))
+        },
+        pause,
+    )
+}
+
+pub fn recover_served_pair(input: impl Read) -> Result<Value, String> {
+    let mut raw = Vec::new();
+    input
+        .take(2 * CAP + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    if raw.len() as u64 > 2 * CAP {
+        return Err("served pair input exceeds byte bound".into());
+    }
+    let observed =
+        crate::release_inventory::parse_json(&raw).map_err(|_| "invalid served pair JSON")?;
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("pages-native-observation-read")
+        .build()
+        .map_err(|_| "could not initialize served pair reader")?;
+    recover_pair(
+        &observed,
+        |path| {
+            // Fixed public paths only. Never attach GitHub credentials.
+            let request = client
+                .get(format!("https://www.trureturing.org/{path}"))
+                .query(&[("reconcile", chrono::Utc::now().timestamp_nanos_opt())])
+                .header("Cache-Control", "no-cache");
+            let mut response = read_once(request)?;
+            if response["status"] != 200 {
+                return Err(ReadError::Permanent("missing public index".into()));
+            }
+            Ok(response["value"].take())
+        },
+        // Give public indexes more time to converge than a GitHub API retry.
+        |delay| std::thread::sleep(delay * 5),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mismatched_pair() -> (Value, Value) {
+        let mut pair = json!({
+            "history":{"schema_version":"pages-library-history.v1", "current_truth_release_digest":"a",
+                       "entries":[{"truth_release_digest":"a","digest":"x"}]},
+            "receipts":{"schema_version":"pages-ingestion-receipts.v1",
+                        "entries":[{"release_digest":"a","library_entry_digest":"x","deployed":true},
+                                   {"release_digest":"b","library_entry_digest":"y","deployed":true}]}
+        });
+        let initial = pair.clone();
+        pair["history"]["entries"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"truth_release_digest":"b","digest":"y"}));
+        pair["history"]["current_truth_release_digest"] = json!("b");
+        (initial, pair)
+    }
+
+    #[test]
+    fn pending_receipt_rechecks_both_indexes_and_preserves_the_served_prefix() {
+        let (initial, complete) = mismatched_pair();
+        let mut reads = vec![];
+        let mut pauses = vec![];
+        let result = recover_pair(
+            &initial,
+            |path| {
+                reads.push(path.to_string());
+                match path {
+                    HISTORY if reads.len() == 1 => Ok(initial["history"].clone()),
+                    HISTORY => Ok(complete["history"].clone()),
+                    RECEIPTS => Ok(complete["receipts"].clone()),
+                    _ => panic!("unexpected public read"),
+                }
+            },
+            |d| pauses.push(d),
+        )
+        .unwrap();
+        assert_eq!(reads, [HISTORY, RECEIPTS, HISTORY, RECEIPTS]);
+        assert_eq!(pauses.len(), 1);
+        assert_eq!(result, complete);
+    }
+
+    #[test]
+    fn persistent_lag_has_three_bounded_reads_and_never_returns_stale_success() {
+        let (initial, _) = mismatched_pair();
+        let mut reads = 0;
+        let result = recover_pair(
+            &initial,
+            |path| {
+                reads += 1;
+                Ok(initial[if path == HISTORY {
+                    "history"
+                } else {
+                    "receipts"
+                }]
+                .clone())
+            },
+            |_| {},
+        );
+        assert!(result.is_err());
+        assert_eq!(reads, 6);
+        assert!(recover_served_pair(&b"{\"history\":{},\"history\":{}}"[..]).is_err());
+        assert!(recover_served_pair(std::io::repeat(0).take(2 * CAP + 1)).is_err());
+    }
+
+    #[test]
+    fn rebinding_and_non_append_mismatches_do_not_start_recovery() {
+        let (initial, complete) = mismatched_pair();
+        for (key, value) in [
+            ("release_digest", json!("a")),
+            ("library_entry_digest", json!("x")),
+            ("deployed", json!(false)),
+        ] {
+            let mut bad = initial.clone();
+            bad["receipts"]["entries"][1][key] = value;
+            assert!(recover_pair(&bad, |_| panic!("unexpected read"), |_| {}).is_err());
+        }
+        let mut bad = initial;
+        bad["receipts"]["entries"][0]["library_entry_digest"] = json!("rebound");
+        for invalid in [bad, complete] {
+            assert!(recover_pair(&invalid, |_| panic!("unexpected read"), |_| {}).is_err());
+        }
+    }
+
+    #[test]
+    fn changed_history_rolled_back_receipts_and_wrong_tip_cannot_confirm_a_release() {
+        let (initial, complete) = mismatched_pair();
+        for (pointer, value) in [
+            ("/history/entries/0/digest", json!("changed")),
+            ("/history/entries/1/digest", json!("rebound")),
+            ("/history/current_truth_release_digest", json!("a")),
+            ("/receipts/entries/1/deployed", json!(false)),
+            (
+                "/receipts/entries",
+                json!([initial["receipts"]["entries"][0]]),
+            ),
+        ] {
+            let mut bad = complete.clone();
+            *bad.pointer_mut(pointer).unwrap() = value;
+            let result = recover_pair(
+                &initial,
+                |path| {
+                    Ok(bad[if path == HISTORY {
+                        "history"
+                    } else {
+                        "receipts"
+                    }]
+                    .clone())
+                },
+                |_| panic!("permanent conflict retried"),
+            );
+            assert!(result.is_err(), "{pointer}");
+        }
+    }
 
     #[test]
     fn gateway_timeouts_are_retried_before_returning_the_complete_read() {

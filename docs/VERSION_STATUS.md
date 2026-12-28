@@ -54,6 +54,22 @@ at each furthest stage. `furthest_stage` is exactly one of `published`,
    local-file precedence rule. A local build with history but no live receipt
    therefore stops at `generated`, with `generated-not-deployed`.
 
+When the observation directory has no local history or receipts, the planner
+and the deployment check share one served pair. During a Pages rollout a new
+receipt can appear before its history entry. For the production site only,
+`pages-observation-read --recover-served-pair` handles one extra deployed
+receipt after an exact matching prefix. It re-reads both public files up to
+three times, waiting five and then ten seconds between transient failures.
+Each request has a 15-second timeout and a 4 MiB response limit. These reads
+use fixed HTTPS paths without GitHub credentials or redirects.
+
+The full original receipt ledger must remain unchanged. The returned history
+must retain every prior entry and append exactly the release and snapshot
+named by the trailing receipt. The ordinary receipt and history validators
+check the result again. Conflicts and exhausted reads follow the existing
+`last-good` or `unavailable` path. Recovery never rewrites an index, promotes a
+staged candidate or changes release selection.
+
 The `--for-deployment` mode projects the staged history and receipt ledger into
 the complete site that will be uploaded atomically. Like the existing ingestion
 flag of that name, its deployed claims are conditional until those bytes are
