@@ -76,6 +76,8 @@ fs.mkdirSync(output, { recursive: true });
     await page
       .locator('.relation-viewer[data-node-count="10"]')
       .waitFor({ timeout: 30000 });
+    assert.ok(await page.locator("#proof-paths.knowledge-columns").isVisible());
+    assert.ok(await page.locator("[data-relation-fallback]").isHidden());
     assert.equal(
       await page.locator('[data-rel-list="upstream"] li').count(),
       1,
@@ -241,12 +243,25 @@ fs.mkdirSync(output, { recursive: true });
     }
     console.log(JSON.stringify({ errors }));
     assert.deepEqual(errors, []);
-    const fallback = await browser.newPage({ javaScriptEnabled: false });
+    const fallback = await browser.newPage({
+      javaScriptEnabled: false,
+      viewport: { width: 390, height: 844 },
+    });
     await fallback.goto(wiki);
-    assert.ok(await fallback.locator(".mini-graph").isVisible());
+    assert.ok(await fallback.locator("#proof-paths.mini-graph").isVisible());
+    assert.equal(
+      await fallback.locator("[data-relation-fallback]").innerText(),
+      await fallback.locator("h1").innerText(),
+    );
+    assert.ok(
+      await fallback.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    );
     assert.equal(
       await fallback.locator('[data-rel-list="upstream"] li').count(),
       1,
+    );
+    assert.ok(
+      await fallback.locator('[data-rel-list="downstream"] a').first().isVisible(),
     );
     await fallback.close();
     console.log(

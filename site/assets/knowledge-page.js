@@ -70,8 +70,7 @@
         <label>Range <select id="knowledge-range" aria-label="Relationship range"><option value="1">Direct</option><option value="2">Two hops</option><option value="all" selected>Full lineage</option></select></label>
         <span id="knowledge-map-status" role="status">Direct recorded relationships</span>
       </div>`);
-    const fallback = document.querySelector("[data-relation-fallback]");
-    (fallback || host).insertAdjacentHTML("afterend", `
+    host.insertAdjacentHTML("afterend", `
       <div class="relationship-key">
         <span><i></i>Proof dependency</span>
         <span><i class="affinity"></i>Structural affinity</span>
@@ -223,8 +222,13 @@
         location.href = `../${index.byId.get(id).slug}/`;
       },
     });
-    document.querySelector("[data-relation-fallback]").hidden = true;
     render();
+    // Reuse the static diagram's lists after rendering verified relations.
+    // Older pages already have two columns and a separate fallback SVG.
+    document.querySelector("[data-relation-fallback]").hidden = true;
+    document
+      .querySelector("#proof-paths")
+      ?.classList.replace("mini-graph", "knowledge-columns");
   })().catch((error) => {
     status.textContent = `Expanded graph unavailable. Static relations remain below. ${error.message}`;
   });

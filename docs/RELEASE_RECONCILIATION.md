@@ -474,9 +474,16 @@ coordinates. Browser and native transport adapters verify compressed and
 original digests and expansion bounds before returning the original bytes to
 the existing consumers. Public `/api/v1/` resources remain in the Pages artifact.
 
-Current static concept pages remain served directly. Frozen per-node duplicates
-use the existing 404 route to the verified Library version reader; staging
-requires their original release in Library history and the reader to be present.
+Current static concept pages remain served directly. Each page uses its linked
+prerequisites and consequences as the static dependency diagram. When the
+relationship data passes verification, the interactive map reuses those lists
+in the two-column view. The static links remain usable without JavaScript or
+when the relationship data fails validation. The knowledge index retains the
+same JSON fields and uses compact separators.
+
+Frozen per-node duplicates use the existing 404 route to the verified Library
+version reader. Staging requires their original release in Library history and
+the reader to be present.
 The complete cache keeps those original rendered files. The public staging copy
 loads the transport adapter before page scripts, without altering cached HTML.
 PR reading previews exercise the same gzip adapter locally while retaining all

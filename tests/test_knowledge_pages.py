@@ -14,13 +14,18 @@ def fixture():
 
 
 class KnowledgePagesTests(unittest.TestCase):
-    def test_static_proof_diagram_has_no_four_node_cap(self):
+    def test_static_proof_diagram_reuses_every_link_without_a_node_cap(self):
         graph = fixture()
         nodes = {n["id"]: n for n in graph["nodes"]}
         edges = [(str(i), "truth-dependency") for i in range(10)]
-        output = mini_graph(nodes["11"], edges, [], nodes)
+        output = mini_graph(nodes["11"], edges, [("10", "module-import")], nodes)
+        self.assertIn('data-relation-fallback>Concept 11</strong>', output)
+        upstream, downstream = output.split("data-relation-fallback")
         for i in range(10):
-            self.assertIn(f'../{stable_file_name(str(i))}/', output)
+            self.assertIn(f'../{stable_file_name(str(i))}/', upstream)
+        self.assertIn(f'../{stable_file_name("10")}/', downstream)
+        self.assertEqual(output.count('<li><a href='), 11)
+        self.assertIn("module-import · Closed", downstream)
 
     def test_documents_and_affinity_are_not_labeled_as_prerequisites(self):
         graph = annotate_graph(fixture())
@@ -50,10 +55,13 @@ class KnowledgePagesTests(unittest.TestCase):
             self.assertIn(expected, current)
             self.assertIn(expected, frozen)
             for page in (current, frozen):
-                self.assertIn('knowledge-page.js?v=map-controls-v1', page)
+                self.assertIn('knowledge-page.js?v=proof-paths-v2', page)
+                self.assertIn('knowledge.css?v=proof-paths-v2', page)
                 self.assertIn('id="knowledge-relation-map"', page)
                 self.assertIn('data-relation-fallback', page)
                 self.assertIn('class="mini-graph"', page)
+                for i in range(10):
+                    self.assertEqual(page.count(f'../{stable_file_name(str(i))}/'), 1)
                 self.assertNotIn('data-relationship-type=', page)
                 self.assertNotIn('id="knowledge-range"', page)
                 self.assertNotIn('class="relationship-key"', page)

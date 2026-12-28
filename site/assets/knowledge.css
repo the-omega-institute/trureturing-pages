@@ -326,6 +326,58 @@
   justify-content: center;
   gap: 20px;
 }
+/* The static diagram shares its links with the enhanced proof lists. */
+div.mini-graph {
+  padding: 0 20px;
+  border: 1px solid #2d414a;
+  border-radius: 6px;
+  background: #0b1116;
+}
+div.mini-graph .knowledge-section {
+  border: 0;
+}
+div.mini-graph .knowledge-relations {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 10px;
+}
+div.mini-graph .knowledge-relations a {
+  height: 100%;
+  padding: 12px 16px;
+  background: #152229;
+  border: 1px solid #44646b;
+  border-radius: 5px;
+}
+div.mini-graph .knowledge-relations a:is(:hover, :focus-visible) {
+  border-color: #e8c779;
+}
+div.mini-graph > strong {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: auto;
+  padding: 14px 20px;
+  border-radius: 5px;
+  border: 1px solid #91e4cd;
+  background: #1b4238;
+  color: #d2e8e9;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+div.mini-graph section:first-child:has(li)::after,
+div.mini-graph section:last-child:has(li)::before {
+  content: "↓";
+  display: block;
+  text-align: center;
+  color: #79bbac;
+  font-size: 22px;
+}
+div.mini-graph section:first-child:has(li)::after {
+  margin: 12px 0 -22px;
+}
+div.mini-graph section:last-child:has(li)::before {
+  margin: -22px 0 12px;
+}
+/* Cached and frozen concept pages can still contain the previous SVG. */
 .mini-graph-shell {
   max-height: 390px;
   overflow: auto;
@@ -333,7 +385,7 @@
   border-radius: 6px;
   background: #0b1116;
 }
-.mini-graph {
+svg.mini-graph {
   display: block;
   width: 100%;
   min-width: 640px;

@@ -103,49 +103,15 @@ def mini_graph(
     children: list[tuple[str, str]],
     nodes: dict[str, dict[str, Any]],
 ) -> str:
-    upstream = [nodes[key] for key in dict.fromkeys(item[0] for item in parents)]
-    downstream = [nodes[key] for key in dict.fromkeys(item[0] for item in children)]
-    import textwrap
-    columns = 3
-    center_y = 30 + ((len(upstream) + columns - 1) // columns) * 92
-    downstream_y = center_y + 122
-    height = downstream_y + max(1, (len(downstream) + columns - 1) // columns) * 92
-    def boxes(items: list[dict[str, Any]], y: int, kind: str) -> str:
-        if not items:
-            return ""
-        output = []
-        for index, item in enumerate(items):
-            x = 20 + (index % columns) * 280
-            row_y = y + (index // columns) * 92
-            lines = textwrap.wrap(title(item), width=31)[:3]
-            text = "".join(f'<text x="125" y="{24 + line_index * 15}" text-anchor="middle">{esc(line)}</text>' for line_index, line in enumerate(lines))
-            output.append(
-                f'<a href="../{stable_file_name(item["id"])}/">'
-                f'<g class="mini-node {kind}" transform="translate({x:.0f} {row_y})">'
-                f'<title>{esc(title(item))}</title><rect width="250" height="68" rx="5"/>{text}</g></a>'
-            )
-        return "".join(output)
-    lines = []
-    for index in range(len(upstream)):
-        x = 145 + (index % columns) * 280
-        y = 24 + (index // columns) * 92 + 68
-        lines.append(f'<path d="M{x} {y} L420 {center_y}"/>')
-    for index in range(len(downstream)):
-        x = 145 + (index % columns) * 280
-        y = downstream_y + (index // columns) * 92
-        lines.append(f'<path d="M420 {center_y + 68} L{x} {y}"/>')
-    center = (
-        f'<g class="mini-node current" transform="translate(295 {center_y})">'
-        f'<title>{esc(title(node))}</title><rect width="250" height="68" rx="5"/>'
-        + "".join(f'<text x="125" y="{24 + i * 15}" text-anchor="middle">{esc(line)}</text>' for i, line in enumerate(textwrap.wrap(title(node), width=31)[:3])) + '</g>'
-    )
-    return (
-        '<div class="mini-graph-shell"><svg class="mini-graph" '
-        f'viewBox="0 0 840 {height}" role="img" aria-label="Direct dependency neighborhood">'
-        '<g class="mini-edges">' + "".join(lines) + "</g>"
-        + boxes(upstream, 24, "upstream") + center
-        + boxes(downstream, downstream_y, "downstream") + "</svg></div>"
-    )
+    """Use the direct links as the static diagram and the enhanced map's lists."""
+    return f"""<div class="mini-graph" id="proof-paths">
+<section class="knowledge-section">
+<p class="section-kicker">Certified topology / UPSTREAM</p><h2>Prerequisites</h2>
+<div data-rel-list="upstream">{relation_list(parents, nodes)}</div></section>
+<strong data-relation-fallback>{esc(title(node))}</strong>
+<section class="knowledge-section">
+<p class="section-kicker">Certified topology / DOWNSTREAM</p><h2>Consequences</h2>
+<div data-rel-list="downstream">{relation_list(children, nodes)}</div></section></div>"""
 
 
 def relation_category(layer: str) -> str:
@@ -242,14 +208,14 @@ def node_page(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(title(node))} · trureturing knowledge</title>
 <meta name="theme-color" content="#090c10">
-<link rel="stylesheet" href="{root}assets/knowledge.css">
+<link rel="stylesheet" href="{root}assets/knowledge.css?v=proof-paths-v2">
 <link rel="stylesheet" href="{root}assets/relation-map.css">
 <link rel="stylesheet" href="{root}assets/site-theme.css">
 <script defer src="{root}assets/vendor/lucide.min.js"></script>
 <script defer src="{root}assets/vendor/d3.min.js"></script>
 <script defer src="{root}assets/graph-relations.js"></script>
 <script defer src="{root}assets/relation-map.js"></script>
-<script defer src="{root}assets/knowledge-page.js?v=map-controls-v1"></script><script type="module" src="{root}assets/living-library.js?v=archive-storage-v1"></script><link rel="stylesheet" href="{root}assets/living-library.css"></head>
+<script defer src="{root}assets/knowledge-page.js?v=proof-paths-v2"></script><script type="module" src="{root}assets/living-library.js?v=archive-storage-v1"></script><link rel="stylesheet" href="{root}assets/living-library.css"></head>
 <body class="knowledge-node-page site-themed" data-site-root="{root}" data-node-id="{esc(node_id)}" data-relations-url="{esc(relations_url)}" data-relations-digest="{esc(relation_digest)}" data-release-digest="{esc(snap['release'])}">{site_header(root)}{banner}
 <main class="knowledge-main knowledge-layout">
 <aside class="knowledge-toc"><a class="toc-back" href="{index}">All concepts</a><p class="eyebrow">CONCEPT WIKI</p>
@@ -266,12 +232,9 @@ def node_page(
 <section class="knowledge-section" id="relationships"><div class="section-heading"><div>
 <p class="section-kicker">RELATIONSHIP ATLAS</p><h2>Every connection, in context.</h2>
 </div><a class="text-link" href="{dag}">Explore in 3D <i data-lucide="arrow-up-right"></i></a></div>
-<div id="knowledge-relation-map"></div><div data-relation-fallback>{mini_graph(node, proof_parents, proof_children, nodes)}</div>
+<div id="knowledge-relation-map"></div>
 </section>
-<div class="knowledge-columns" id="proof-paths"><section class="knowledge-section">
-<p class="section-kicker">Certified topology / UPSTREAM</p><h2>Prerequisites</h2><div data-rel-list="upstream">{relation_list(proof_parents, nodes)}</div>
-</section><section class="knowledge-section"><p class="section-kicker">Certified topology / DOWNSTREAM</p>
-<h2>Consequences</h2><div data-rel-list="downstream">{relation_list(proof_children, nodes)}</div></section></div>
+{mini_graph(node, proof_parents, proof_children, nodes)}
 <section class="knowledge-section" id="references"><p class="section-kicker">RELATED KNOWLEDGE</p><h2>Structural connections</h2><div data-rel-list="affinity">{relation_list(affinity, nodes)}</div>
 <h2 class="reference-heading">Documents &amp; exposition</h2><div data-rel-list="document">{relation_list(documents, nodes)}</div>
 <details class="other-relations"><summary>Other authored &amp; advisory relationships</summary><div data-rel-list="other">{relation_list(other, nodes)}</div></details></section>
@@ -406,7 +369,7 @@ def render_knowledge_site(
     }
     write(
         root / "knowledge/index.v1.json",
-        json.dumps(index, indent=2, ensure_ascii=False) + "\n",
+        json.dumps(index, separators=(",", ":"), ensure_ascii=False) + "\n",
     )
     write(
         root / "knowledge/current-release.v1.json",
