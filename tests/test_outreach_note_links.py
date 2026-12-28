@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from lib.living_library import parse_problem, render_research
-from lib.reading_views import research_followups
+from lib.reading_views import followups_by_problem, research_followups
 from lib.research_updates import EMPTY, merge_publications, pages_feed, validate_feed
 from tests.test_living_library import graph, problem_source
 
@@ -21,6 +21,37 @@ def note():
 
 
 class OutreachLinksTests(unittest.TestCase):
+    def test_followup_markup_keeps_surface_order_and_does_not_leak_between_renders(self):
+        paper = {'id': 'paper', 'problem_ids': ['alpha', 'beta'], 'topic': 'A & B',
+                 'title': 'A result', 'authors': 'A. Author', 'date': '2026-10-01',
+                 'url': 'https://arxiv.org/abs/2610.12345', 'venue': 'arXiv',
+                 'status': 'preprint', 'summary': 'A public result.',
+                 'evidence_url': 'https://arxiv.org/abs/2610.12345'}
+        project = {'id': 'exchange', 'problem_ids': ['alpha'], 'topic': 'new bounds',
+                   'status': 'research_exchange', 'people': [{'name': 'A. Reader', 'institution': 'University'}],
+                   'evidence_url': 'https://example.org/research'}
+        feed = dict(EMPTY, notes=[dict(note(), problem_ids=['alpha', 'gamma'])],
+                    publications=[paper], collaborations=[project])
+        original = copy.deepcopy(feed)
+        links = followups_by_problem(feed)
+        self.assertEqual(feed, original)
+        self.assertEqual(set(links), {'alpha', 'beta', 'gamma'})
+        self.assertEqual(links['alpha'].count('<p>'), 3)
+        self.assertLess(links['alpha'].index('A &amp; B'), links['alpha'].index('Mathesis'))
+        self.assertLess(links['alpha'].index('Mathesis'), links['alpha'].index('Research exchange'))
+        self.assertNotIn('Mathesis', links['beta'])
+        self.assertNotIn('arXiv', links['gamma'])
+        self.assertNotIn('zenodo', str(links))
+        highlights = followups_by_problem(feed, include_mathesis=False)
+        self.assertNotIn('gamma', highlights)
+        self.assertNotIn('Mathesis', highlights['alpha'])
+        feed['notes'][0]['problem_ids'] = ['beta']
+        self.assertNotIn('gamma', followups_by_problem(feed))
+        self.assertIn('Mathesis', links['gamma'])
+        feed['notes'][0]['email'] = 'private'
+        with self.assertRaises(ValueError):
+            followups_by_problem(feed, include_mathesis=False)
+
     def test_pre_reviewed_collection_link_reaches_dossier_without_research_publication(self):
         selected = {**note(), 'mathesis_url':
                     'https://mathesis-omega-research.apps.chrono-ai.fun/papers/checked-note?version=3'}

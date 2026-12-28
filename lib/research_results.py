@@ -59,7 +59,8 @@ def math_blocks(formulas):
 
 
 def render_result_pages(output, items, shell, feed=None):
-    from lib.reading_views import research_followups
+    from lib.reading_views import followups_by_problem
+    links = followups_by_problem(feed) if feed else {}
     stories = json.loads(STORIES.read_text())
     resolved = {item['problem_slug'] for item in items if item.get('resolution_record')}
     followups = [family for family in followup_families() if family['id'] not in resolved]
@@ -93,7 +94,7 @@ def render_result_pages(output, items, shell, feed=None):
 <section><h2>From this result to the next question</h2><p><a href="{root}discover.html?record=result%3A{item['id']}">Explore the evidence journey and research map</a></p></section>{next_section}<section class="result-more"><h2>More results</h2>{others}<a href="{root}conjectures.html">Explore the conjecture bank <i data-lucide="arrow-up-right"></i></a></section>
 </article></div></main>'''
         if feed:
-            body = body.replace('<section id="sources">', research_followups(item.get('problem_slug') or item['id'], feed) + '<section id="sources">', 1)
+            body = body.replace('<section id="sources">', links.get(item.get('problem_slug') or item['id'], '') + '<section id="sources">', 1)
         html = shell(item["title"], root, body, appearance="editorial").replace('</head>', f'<link rel="stylesheet" href="{root}assets/research-news.css"><link rel="stylesheet" href="{root}assets/research-result.css"><link rel="stylesheet" href="{root}assets/research-editorial.css"><script type="module" src="{root}assets/research-result.mjs"></script></head>')
         write(output / "results" / item["id"] / "index.html", html)
         write(output / source_asset, source)

@@ -298,7 +298,7 @@ def research_highlights(snapshot, records, ranking, limit=None, feed=None, miles
     from lib.result_highlights import result_highlight
     from lib.research_updates import EMPTY
     milestones = milestones or build_milestones(snapshot, records, ranking)
-    feed = feed or EMPTY
+    followups = followups_by_problem(feed or EMPTY, include_mathesis=False)
     by_id = {record['id']: record for record in records}
     assessments = {item['id']: item for item in ranking['results']}
     problems = {p['slug']: p for p in snapshot.get('problems', [])}
@@ -321,7 +321,7 @@ def research_highlights(snapshot, records, ranking, limit=None, feed=None, miles
             + f'<p class="discovery-question">{story_copy(story, "question") or story_inline(news["title"])}</p>'
             + (f'<p class="discovery-finding">{story_copy(story, "finding")}</p>' if story.get('finding') else '')
             + '<div class="highlight-story">' + story_paragraphs(story, compact=True) + '</div>'
-            + research_followups(news['problem_id'], feed, include_mathesis=False)
+            + followups.get(news['problem_id'], '')
             + f'<div class="news-links"><a href="{esc(news["url"])}">Explore the result ↗</a>'
             + (f'<a href="{esc(source)}">Original question ↗</a>' if source else '')
             + '</div></div></article>')
@@ -340,7 +340,7 @@ def render_result_index(document, snapshot, records, ranking=None, feed=None, ou
     from lib.result_highlights import result_highlight
     from lib.contribution_stories import load_stories, result_story
     ranking = ranking or build_index(snapshot, records)
-    feed = feed or EMPTY
+    followups = followups_by_problem(feed or EMPTY)
     assessments = {r['id']: r for r in ranking['results']}
     order = {r['id']: i for i, r in enumerate(ranking['results'])}
     parsed = Fragments(document)
@@ -380,7 +380,7 @@ def render_result_index(document, snapshot, records, ranking=None, feed=None, ou
             '<span class="result-disclosure" aria-hidden="true">+</span></summary>'
             f'<div class="reading-item-body">'
             + f'<div class="result-story-expanded">{story_paragraphs(story)}</div>'
-            f'{research_followups(r.get("problem_slug") or r["id"], feed)}'
+            f'{followups.get(r.get("problem_slug") or r["id"], "")}'
             f'<details class="verification-details"><summary>Verification details</summary>{articles[r["id"]]}</details>{context}{assessment_details(assessed)}</div></details>')
         if output is not None:
             payload = rows[-1].encode('utf-8')
@@ -447,26 +447,34 @@ def relationship_summary(project):
     return sentence
 
 
-def research_followups(slug, feed, *, include_mathesis=True):
-    # Conjectures link to their public Mathesis papers. Research highlights
-    # show eligible publications/relationships without short-note citations.
+def followups_by_problem(feed, *, include_mathesis=True):
+    """Render links once per view from its own validated, public feed."""
     from lib.research_updates import pages_feed
     feed = pages_feed(feed)
-    sentences = []
+    sentences = {}
+
+    def add(record, markup):
+        for slug in record['problem_ids']:
+            sentences.setdefault(slug, []).append(markup)
+
     for paper in feed['publications']:
-        if slug in paper['problem_ids']:
-            label = 'arXiv' if urlsplit(paper['url']).hostname in ('arxiv.org', 'www.arxiv.org') else 'Paper'
-            sentences.append(f'<p>Further research on {esc(paper["topic"])} — '
-                             f'see more details here: <a href="{esc(paper["url"])}">{label}</a>.</p>')
+        label = 'arXiv' if urlsplit(paper['url']).hostname in ('arxiv.org', 'www.arxiv.org') else 'Paper'
+        add(paper, f'<p>Further research on {esc(paper["topic"])} — '
+                   f'see more details here: <a href="{esc(paper["url"])}">{label}</a>.</p>')
+    # Research highlights exclude short-note citations. Conjectures retain
+    # their public Mathesis reading links.
     if include_mathesis:
         for note in feed.get('notes', []):
-            if slug in note['problem_ids']:
-                sentences.append(f'<p><a href="{esc(note["mathesis_url"])}">Read the paper on Mathesis ↗</a></p>')
+            add(note, f'<p><a href="{esc(note["mathesis_url"])}">Read the paper on Mathesis ↗</a></p>')
     for project in feed['collaborations']:
-        if slug in project['problem_ids']:
-            sentences.append('<p>' + relationship_summary(project)
-                             + f' <a href="{esc(project["evidence_url"])}">Research details ↗</a></p>')
-    return '<div class="research-followups">' + ''.join(sentences) + '</div>' if sentences else ''
+        add(project, '<p>' + relationship_summary(project)
+            + f' <a href="{esc(project["evidence_url"])}">Research details ↗</a></p>')
+    return {slug: '<div class="research-followups">' + ''.join(parts) + '</div>'
+            for slug, parts in sentences.items()}
+
+
+def research_followups(slug, feed, *, include_mathesis=True):
+    return followups_by_problem(feed, include_mathesis=include_mathesis).get(slug, '')
 
 
 def render_research_groups(document, snapshot, records, feed=None, ranking=None, milestones=None):

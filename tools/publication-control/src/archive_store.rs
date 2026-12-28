@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
-    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
@@ -26,11 +25,13 @@ const ARCHIVE_REF: &str = "notes/pages-archives";
 const SCHEMA: &str = "pages-archive-locations.v1";
 const PUBLIC_CAP: u64 = 1_000_000_000;
 const OBJECT_CAP: u64 = 100_000_000;
+const ARCHITECTURE_CAP: u64 = 16 * 1024 * 1024;
 // Covers the longest valid object paths and the complete gzip catalog.
 pub(crate) const MAP_CAP: u64 = 12 * 1024 * 1024;
 const ARCHIVE_OBJECT_CAP: usize = 32_000;
 const CATALOG_CAP: usize = 10_000;
 const BATCH_CAP: u64 = 256 * 1024 * 1024;
+const PUBLIC_BASE: &str = "https://www.trureturing.org/";
 
 fn hex(value: &str, length: usize) -> bool {
     value.len() == length
@@ -146,7 +147,31 @@ fn read_url(
     cap: u64,
     optional: bool,
 ) -> Result<Option<Vec<u8>>, String> {
-    read_url_metered(client, url, cap, optional, &Cell::new(0))
+    read_url_metered(client, url, cap, optional, &mut Transfer::new(u64::MAX))
+}
+// Meter the wire body, including partial reads on retries, separately from
+// the expanded size. A preview can have less than one object's budget left.
+struct Transfer {
+    bytes: u64,
+    limit: u64,
+}
+impl Transfer {
+    fn new(limit: u64) -> Self {
+        Self { bytes: 0, limit }
+    }
+    fn read(&mut self, body: impl Read, cap: u64) -> Result<Vec<u8>, ReadError> {
+        let available = self.limit.saturating_sub(self.bytes);
+        let mut raw = vec![];
+        let result = body.take(cap.min(available) + 1).read_to_end(&mut raw);
+        self.bytes = self.bytes.saturating_add(raw.len() as u64);
+        if self.bytes > self.limit {
+            return Err(ReadError::Permanent(
+                "preview transfer exceeds budget".into(),
+            ));
+        }
+        result.map_err(|_| ReadError::Transient("interrupted archive body".into()))?;
+        Ok(raw)
+    }
 }
 fn decode_transport(raw: Vec<u8>, encoding: &str, cap: u64) -> Result<Vec<u8>, ReadError> {
     if raw.len() as u64 > cap {
@@ -188,10 +213,15 @@ fn read_url_metered(
     url: &str,
     cap: u64,
     optional: bool,
-    transferred: &Cell<u64>,
+    transferred: &mut Transfer,
 ) -> Result<Option<Vec<u8>>, String> {
     attempts(
         || {
+            if transferred.bytes >= transferred.limit {
+                return Err(ReadError::Permanent(
+                    "preview transfer budget exhausted".into(),
+                ));
+            }
             let response = client
                 .get(url)
                 .header("Accept-Encoding", "gzip")
@@ -217,10 +247,7 @@ fn read_url_metered(
                 .unwrap_or("identity")
                 .trim()
                 .to_ascii_lowercase();
-            let mut raw = vec![];
-            let result = response.take(cap + 1).read_to_end(&mut raw);
-            transferred.set(transferred.get().saturating_add(raw.len() as u64));
-            result.map_err(|_| ReadError::Transient("interrupted archive body".into()))?;
+            let raw = transferred.read(response, cap)?;
             decode_transport(raw, &encoding, cap).map(Some)
         },
         std::thread::sleep,
@@ -239,11 +266,11 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
         return Err("foreign public input coordinate".into());
     }
     let base = reqwest::Url::parse(base).map_err(|_| "invalid archive base")?;
-    if base.as_str() != "https://www.trureturing.org/" {
+    if base.as_str() != PUBLIC_BASE {
         return Err("foreign archive source".into());
     }
     let client = public_client()?;
-    let transferred = Cell::new(0);
+    let mut transferred = Transfer::new(u64::MAX);
     if !immutable {
         let mut url = base
             .join(public_inputs::MAP_PATH)
@@ -260,13 +287,13 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
             url.as_str(),
             public_inputs::MAP_CAP,
             true,
-            &transferred,
+            &mut transferred,
         )?
         .map(|raw| public_inputs::Inputs::decode(&raw))
         .transpose()?;
         if let Some(evidence) = map.as_ref().and_then(|map| map.multipart(path)) {
             let mut raw = Vec::new();
-            let mut total = transferred.get();
+            let mut total = transferred.bytes;
             for item in &evidence.parts {
                 let (packed, count) = fetch_metered(base.as_str(), &item.artifact)?;
                 raw.extend(public_inputs::decode_payload(&packed, item)?);
@@ -279,7 +306,7 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
             let (raw, count) = fetch_metered(base.as_str(), &item.artifact)?;
             return Ok((
                 public_inputs::decode_payload(&raw, item)?,
-                transferred.get().saturating_add(count),
+                transferred.bytes.saturating_add(count),
             ));
         }
         let raw = read_url_metered(
@@ -287,16 +314,21 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
             base.join(path).map_err(|e| e.to_string())?.as_str(),
             public_inputs::DECODED_CAP,
             false,
-            &transferred,
+            &mut transferred,
         )?
         .ok_or("public input missing")?;
-        return Ok((raw, transferred.get()));
+        return Ok((raw, transferred.bytes));
     }
-    let cap = if path.starts_with("data/architecture/") {
-        16 * 1024 * 1024
-    } else {
-        OBJECT_CAP
-    };
+    let map = fetch_locations(&client, &base, &mut transferred)?;
+    let raw = fetch_immutable(&client, &base, map.as_ref(), path, &mut transferred)?;
+    Ok((raw, transferred.bytes))
+}
+
+fn fetch_locations(
+    client: &Client,
+    base: &reqwest::Url,
+    transferred: &mut Transfer,
+) -> Result<Option<Locations>, String> {
     let mut map_url = base.join(MAP_PATH).map_err(|e| e.to_string())?;
     map_url.query_pairs_mut().append_pair(
         "observation",
@@ -305,9 +337,22 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
             .unwrap_or_default()
             .to_string(),
     );
-    let map = read_url_metered(&client, map_url.as_str(), MAP_CAP, true, &transferred)?
+    read_url_metered(client, map_url.as_str(), MAP_CAP, true, transferred)?
         .map(|raw| decode_locations(&raw))
-        .transpose()?;
+        .transpose()
+}
+fn fetch_immutable(
+    client: &Client,
+    base: &reqwest::Url,
+    map: Option<&Locations>,
+    path: &str,
+    transferred: &mut Transfer,
+) -> Result<Vec<u8>, String> {
+    let cap = if path.starts_with("data/architecture/") {
+        ARCHITECTURE_CAP
+    } else {
+        OBJECT_CAP
+    };
     let raw = if let Some(map) = map.filter(|map| !map.objects.is_empty()) {
         let item = map
             .objects
@@ -317,11 +362,11 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
             return Err("archive object exceeds consumer byte bound".into());
         }
         let raw = read_url_metered(
-            &client,
+            client,
             &raw_url(&item.commit, path)?,
             cap,
             false,
-            &transferred,
+            transferred,
         )?
         .ok_or("archive object missing")?;
         if raw.len() as u64 != item.bytes || git_blob(&raw) != item.blob {
@@ -330,16 +375,16 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
         raw
     } else {
         read_url_metered(
-            &client,
+            client,
             base.join(path).map_err(|e| e.to_string())?.as_str(),
             cap,
             false,
-            &transferred,
+            transferred,
         )?
         .ok_or("archive object missing")?
     };
     verify(path, &raw)?;
-    Ok((raw, transferred.get()))
+    Ok(raw)
 }
 
 #[derive(Clone, Debug)]
@@ -973,6 +1018,189 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
     )
 }
 
+/// Restore immutable observations into a new preview. Parse each full document
+/// without sending gigabytes through a pipe or allocating every node a second
+/// time before the browser loads it. Cache misses still use metered downloads.
+pub fn preview_architecture(cache: &Path, site: &Path, input: impl Read) -> Result<Value, String> {
+    #[derive(Deserialize)]
+    struct Entry {
+        path: String,
+        digest: String,
+        truth_release_digest: String,
+        atlas_graph_digest: String,
+    }
+    #[derive(Deserialize)]
+    struct Snapshot {
+        schema_version: String,
+        truth_release_digest: String,
+        atlas_graph_digest: String,
+    }
+    let mut index = Vec::new();
+    input
+        .take(ARCHITECTURE_CAP + 1)
+        .read_to_end(&mut index)
+        .map_err(|e| e.to_string())?;
+    if index.len() as u64 > ARCHITECTURE_CAP {
+        return Err("preview history exceeds bound".into());
+    }
+    let entries: Vec<Entry> = serde_json::from_slice(&index).map_err(|e| e.to_string())?;
+    let mut seen = BTreeSet::new();
+    for entry in &entries {
+        if !entry.path.starts_with("data/architecture/")
+            || !entry.path.ends_with(".json")
+            || entry.digest.strip_prefix("sha256:") != Some(archive_cache::coordinate(&entry.path)?)
+            || ![&entry.truth_release_digest, &entry.atlas_graph_digest]
+                .iter()
+                .all(|d| d.strip_prefix("sha256:").is_some_and(|v| hex(v, 64)))
+            || !seen.insert(&entry.path)
+        {
+            return Err("invalid preview architecture coordinate".into());
+        }
+    }
+    // The caller has already staged the fresh indexes in site/data. Require a
+    // private, previously absent history directory even when every entry misses.
+    if cache.is_symlink() || site.is_symlink() || site.join("data").is_symlink() {
+        return Err("preview history cannot follow symlinks".into());
+    }
+    fs::create_dir(site.join("data/architecture")).map_err(|e| e.to_string())?;
+    let restore = |entry: &Entry| -> Result<bool, String> {
+        let Some(raw) = archive_cache::read_bound(cache, &entry.path, &entry.digest)? else {
+            return Ok(false);
+        };
+        if raw.len() as u64 > ARCHITECTURE_CAP {
+            return Err("cached preview history exceeds bound".into());
+        }
+        let text = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+        let snapshot: Snapshot =
+            serde_json::from_str(text).map_err(|e| format!("{}: {e}", entry.path))?;
+        if !text.trim_start().starts_with('{')
+            || snapshot.schema_version != "pages-architecture-snapshot.v1"
+            || snapshot.truth_release_digest != entry.truth_release_digest
+            || snapshot.atlas_graph_digest != entry.atlas_graph_digest
+        {
+            return Err(format!(
+                "Architecture snapshot binding mismatch: {}",
+                entry.path
+            ));
+        }
+        public_inputs::replace(site, &entry.path, &raw)?;
+        Ok(true)
+    };
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(3)
+        .min(entries.len());
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for offset in 0..workers {
+            let entries = &entries;
+            jobs.push(scope.spawn(move || -> Result<Vec<usize>, String> {
+                let mut hits = Vec::new();
+                for i in (offset..entries.len()).step_by(workers) {
+                    if restore(&entries[i])? {
+                        hits.push(i);
+                    }
+                }
+                Ok(hits)
+            }));
+        }
+        let mut hits = Vec::new();
+        for job in jobs {
+            hits.extend(
+                job.join()
+                    .map_err(|_| "preview history worker panicked")??,
+            );
+        }
+        hits.sort_unstable();
+        Ok(json!(hits))
+    })
+}
+
+/// A generated cache can be ahead of the public deployment. In that case
+/// the startup graph, layouts and shards all miss together. Pin one verified
+/// locations map for these immutable objects, without refreshing it per shard.
+pub fn preview_startup(site: &Path, input: impl Read) -> Result<Value, String> {
+    #[derive(Deserialize)]
+    struct Artifact {
+        path: String,
+        digest: String,
+        bytes: u64,
+    }
+    #[derive(Deserialize)]
+    struct Request {
+        cache: Option<std::path::PathBuf>,
+        remaining_bytes: u64,
+        entries: Vec<Artifact>,
+    }
+    const INDEX_LIMIT: u64 = 1024 * 1024;
+    const TRANSFER_LIMIT: u64 = 64 * 1024 * 1024;
+    let mut raw = Vec::new();
+    input
+        .take(INDEX_LIMIT + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    if raw.len() as u64 > INDEX_LIMIT {
+        return Err("preview startup index exceeds bound".into());
+    }
+    let request: Request = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    if request.remaining_bytes > 384 * 1024 * 1024 || !(1..=68).contains(&request.entries.len()) {
+        return Err("invalid preview startup budget or artifact count".into());
+    }
+    let mut entries = BTreeMap::new();
+    for entry in &request.entries {
+        if !entry.path.starts_with("data/atlas-startup/")
+            || !entry.path.ends_with(".json.gz")
+            || entry.digest.strip_prefix("sha256:") != Some(archive_cache::coordinate(&entry.path)?)
+            || !(1..=OBJECT_CAP).contains(&entry.bytes)
+            || entries
+                .insert(&entry.path, entry)
+                .is_some_and(|old| old.bytes != entry.bytes)
+        {
+            return Err("invalid preview startup coordinate".into());
+        }
+    }
+    if site.is_symlink() || site.join("data").is_symlink() {
+        return Err("preview startup cannot follow symlinks".into());
+    }
+    fs::create_dir(site.join("data/atlas-startup")).map_err(|e| e.to_string())?;
+    let base = reqwest::Url::parse(PUBLIC_BASE).map_err(|e| e.to_string())?;
+    let mut remote = None;
+    let mut reused = 0;
+    let mut network = 0;
+    for (path, entry) in entries {
+        let cached = request
+            .cache
+            .as_ref()
+            .map(|root| archive_cache::read_bound(root, path, &entry.digest))
+            .transpose()?
+            .flatten();
+        let bytes = if let Some(bytes) = cached {
+            reused += 1;
+            bytes
+        } else {
+            let mut meter = Transfer::new(TRANSFER_LIMIT.min(request.remaining_bytes - network));
+            let (client, map) = match &remote {
+                Some(source) => source,
+                None => {
+                    let client = public_client()?;
+                    let map = fetch_locations(&client, &base, &mut meter)
+                        .map_err(|e| format!("{MAP_PATH}: {e}"))?;
+                    remote.insert((client, map))
+                }
+            };
+            let bytes = fetch_immutable(client, &base, map.as_ref(), path, &mut meter)
+                .map_err(|e| format!("{path}: {e}"))?;
+            network += meter.bytes;
+            bytes
+        };
+        if bytes.len() as u64 != entry.bytes {
+            return Err(format!("preview startup size mismatch: {path}"));
+        }
+        public_inputs::replace(site, path, &bytes)?;
+    }
+    Ok(json!({"reused_verified_objects":reused,"network_bytes":network}))
+}
+
 pub fn preview_transport(site: &Path) -> Result<Value, String> {
     let inventory = walk(site)?;
     let (inputs, _, compressed) = public_inputs::prepare(site, &inventory, &BTreeMap::new())?;
@@ -1036,6 +1264,168 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn preview_wire_budget_counts_retries_and_bounds_the_compressed_layer() {
+        let mut meter = Transfer::new(9);
+        struct Disconnect;
+        impl Read for Disconnect {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("test disconnect"))
+            }
+        }
+        let interrupted = b"abc".as_slice().chain(Disconnect);
+        assert!(matches!(
+            meter.read(interrupted, 10),
+            Err(ReadError::Transient(_))
+        ));
+        assert_eq!(meter.bytes, 3);
+        assert_eq!(meter.read(b"123456".as_slice(), 10).unwrap(), b"123456");
+        assert_eq!(meter.bytes, meter.limit);
+        let mut meter = Transfer::new(2);
+        assert!(matches!(
+            meter.read(b"123456".as_slice(), 10),
+            Err(ReadError::Permanent(_))
+        ));
+        assert_eq!(meter.bytes, 3);
+        let mut meter = Transfer::new(10);
+        let raw = meter.read(b"123456".as_slice(), 3).unwrap();
+        assert!(decode_transport(raw, "identity", 3).is_err());
+        assert_eq!(meter.bytes, 4);
+    }
+
+    #[test]
+    fn immutable_fetch_never_falls_back_from_an_incomplete_published_map() {
+        let mut locations = Locations::empty();
+        locations.objects.insert(
+            format!("data/atlas-startup/{}.json.gz", "d".repeat(64)),
+            Location {
+                commit: "a".repeat(40),
+                blob: "b".repeat(40),
+                digest: format!("sha256:{}", "d".repeat(64)),
+                bytes: 8,
+            },
+        );
+        locations.validate().unwrap();
+        let base = reqwest::Url::parse(PUBLIC_BASE).unwrap();
+        let mut meter = Transfer::new(0);
+        let err = fetch_immutable(
+            &public_client().unwrap(),
+            &base,
+            Some(&locations),
+            &format!("data/atlas-startup/{}.json.gz", "e".repeat(64)),
+            &mut meter,
+        )
+        .unwrap_err();
+        assert_eq!(err, "published archive location missing");
+        assert_eq!(meter.bytes, 0);
+    }
+
+    fn preview_fixture(cache: &Path, bytes: &[u8]) -> Value {
+        let digest = public_inputs::digest(bytes);
+        let path = format!("data/architecture/{}.json", &digest[7..]);
+        public_inputs::replace(cache, &path, bytes).unwrap();
+        json!({"path":path,"digest":digest,
+            "truth_release_digest":public_inputs::digest(b"release"),
+            "atlas_graph_digest":public_inputs::digest(b"graph")})
+    }
+
+    #[test]
+    fn preview_architecture_rejects_crossed_bindings_and_malformed_documents() {
+        let cache = Temporary::new();
+        let snapshot = json!({"schema_version":"pages-architecture-snapshot.v1",
+            "truth_release_digest":public_inputs::digest(b"release"),
+            "atlas_graph_digest":public_inputs::digest(b"graph"), "nodes":[]});
+        let mut broken = vec![];
+        for field in [
+            "schema_version",
+            "truth_release_digest",
+            "atlas_graph_digest",
+        ] {
+            let mut wrong = snapshot.clone();
+            wrong[field] = public_inputs::digest(b"foreign").into();
+            broken.push(serde_json::to_vec(&wrong).unwrap());
+        }
+        let raw = serde_json::to_vec(&snapshot).unwrap();
+        for tail in [
+            b",\"nested\":[1,]}".as_slice(),
+            b",\"note\":\"\xff\"}",
+            b"}{}",
+        ] {
+            broken.push([&raw[..raw.len() - 1], tail].concat());
+        }
+        broken.push(
+            serde_json::to_vec(&json!([
+                snapshot["schema_version"],
+                snapshot["truth_release_digest"],
+                snapshot["atlas_graph_digest"]
+            ]))
+            .unwrap(),
+        );
+        for bytes in broken {
+            // The digest is correct even for corrupt documents.
+            let entry = preview_fixture(&cache.0, &bytes);
+            let site = Temporary::new();
+            fs::create_dir(site.0.join("data")).unwrap();
+            let index = json!([entry]).to_string();
+            assert!(preview_architecture(&cache.0, &site.0, index.as_bytes()).is_err());
+            assert!(!site.0.join(entry["path"].as_str().unwrap()).exists());
+        }
+    }
+
+    #[test]
+    fn preview_architecture_requires_distinct_exact_json_coordinates_before_restoring() {
+        let cache = Temporary::new();
+        let entry = preview_fixture(&cache.0, b"{}");
+        let path = entry["path"].as_str().unwrap();
+        let mut invalid = vec![json!([entry, entry])];
+        for other in [
+            format!("{path}.gz"),
+            path.replace("architecture", "library"),
+            path.replace("architecture", "../architecture"),
+            format!("data/architecture/{}.json", "b".repeat(64)),
+        ] {
+            let mut bad = entry.clone();
+            bad["path"] = other.into();
+            invalid.push(json!([bad]));
+        }
+        for field in ["digest", "truth_release_digest", "atlas_graph_digest"] {
+            let mut bad = entry.clone();
+            bad[field] = "sha256:invalid".into();
+            invalid.push(json!([bad]));
+        }
+        let site = Temporary::new();
+        fs::create_dir(site.0.join("data")).unwrap();
+        for index in invalid {
+            assert!(preview_architecture(&cache.0, &site.0, index.to_string().as_bytes()).is_err());
+            assert!(!site.0.join("data/architecture").exists());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn preview_architecture_rejects_links_in_cache_and_output() {
+        use std::os::unix::fs::symlink;
+        let cache = Temporary::new();
+        let foreign = Temporary::new();
+        let entry = preview_fixture(&foreign.0, b"{}");
+        let index = json!([entry]).to_string();
+        for link in ["data", "data/architecture"] {
+            let site = Temporary::new();
+            let target = site.0.join(link);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            symlink(&foreign.0, target).unwrap();
+            assert!(preview_architecture(&cache.0, &site.0, index.as_bytes()).is_err());
+        }
+        let site = Temporary::new();
+        fs::create_dir(site.0.join("data")).unwrap();
+        symlink(foreign.0.join("data"), cache.0.join("data")).unwrap();
+        assert!(
+            preview_architecture(&cache.0, &site.0, index.as_bytes())
+                .unwrap_err()
+                .contains("symlink")
+        );
+    }
+
     fn fixture(root: &Path, raw: &[u8]) -> Object {
         let path = format!("data/library/{:x}.json", Sha256::digest(raw));
         fs::create_dir_all(root.join("data/library")).unwrap();

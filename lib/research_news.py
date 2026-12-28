@@ -345,11 +345,14 @@ def render_news(output, snapshot, shell, catalog_path=None):
         'collaborations': feed['collaborations']}, ensure_ascii=False, indent=2) + '\n')
     publications, results, activities = [], [], []
     nodes = snapshot["graph"]["nodes"]
+    # Display presence is separate from the kernel verification of each result.
+    node_ids = {n["id"] for n in nodes if isinstance(n.get("id"), str)}
+    source_paths = {n["repo_path"] for n in nodes if isinstance(n.get("repo_path"), str)}
     records = [item for item in result_records(snapshot, catalog_path)
                if not item.get("resolution_record") or _kernel_verified(item["resolution_record"])]
     for item in records:
         module, commit = item["module"], item["source_commit"]
-        released = any(n.get("repo_path") == module + ".lean" or n.get("id") == module for n in nodes)
+        released = module in node_ids or module + ".lean" in source_paths
         release_state = "Module present in current Truth release; resolution evidence is pinned below." if released else "Upstream Frozen / not in current Truth release"
         item["release_state"] = release_state
         evidence = f'{REPO}/blob/{commit}/Golden/Frozen/state/{module}.lean.json'

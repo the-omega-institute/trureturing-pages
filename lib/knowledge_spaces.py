@@ -98,6 +98,9 @@ def build_catalog(snapshot: dict) -> dict:
             public_url(item["url"])
         return item
 
+    # A module path can have multiple recorded truth nodes. Retain every
+    # matching id, including when the module itself also matches by id.
+    truth_by_path = {}
     for node_id, node in sorted(nodes.items()):
         references = {canonical(c): c for raw in node.get("literature", []) for c in [citation(raw)]}
         record = {
@@ -115,6 +118,8 @@ def build_catalog(snapshot: dict) -> dict:
         records.append(record)
         # A source domain is an upstream address, not a newly inferred discipline.
         if node.get("kind") == "truth":
+            if isinstance(record["source_path"], str):
+                truth_by_path.setdefault(record["source_path"], set()).add(node_id)
             add_scope("domain", record["domain"], record["domain"], [node_id])
         for ref in record["references"]:
             members = [node_id] if node.get("kind") == "truth" else []
@@ -129,8 +134,8 @@ def build_catalog(snapshot: dict) -> dict:
         ref = {"identity": identity, "identifiers": identifiers, "url": canonical_url,
                "source_url": url, "title": identity, "role": "original-question"}
         anchors = set(problem.get("motivation_gids", []))
-        members = sorted(i for i in anchors if i in nodes and nodes[i].get("kind") == "truth")
-        missing = sorted(anchors - set(members))
+        members = {i for i in anchors if i in nodes and nodes[i].get("kind") == "truth"}
+        missing = sorted(anchors - members)
         resolution = problem.get("resolution")
         if resolution and (resolution.get("kind") not in ("proved", "refuted")
                            or not resolution.get("kernel_verified")):
@@ -144,12 +149,12 @@ def build_catalog(snapshot: dict) -> dict:
                 if not host.startswith("Blueprint/") or not host.endswith(".md"):
                     raise ValueError("Resolution source must be a Blueprint Markdown path.")
                 module = gid.split(".", 1)[0]
-                members = sorted(set(members) | {i for i, n in nodes.items()
-                                 if n.get("kind") == "truth" and
-                                 (i == module or n.get("repo_path") == module + ".lean")})
+                if module in nodes and nodes[module].get("kind") == "truth":
+                    members.add(module)
+                members.update(truth_by_path.get(module + ".lean", ()))
         item = {
             "slug": slug, "title": text(problem.get("title"), "problem title"),
-            "url": url, "path": "research/" + slug + "/", "member_ids": members,
+            "url": url, "path": "research/" + slug + "/", "member_ids": sorted(members),
             "missing_anchor_ids": missing, "triage": problem.get("triage"),
             "result": resolution["kind"] if resolution else "unresolved-in-release",
             "resolution": resolution, "literature_status": problem.get("literature_status", "not-rechecked"),
