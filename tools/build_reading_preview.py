@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 import subprocess
+from time import monotonic
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin
 
@@ -22,6 +23,7 @@ from lib.vertical_smoke import MAX_FILE_BYTES
 # The repository alias redirects to HTTP and a separate, older cache view.
 BASE='https://www.trureturing.org/'
 MAX_TRANSFER_BYTES=64*1024*1024
+MAX_PREVIEW_BYTES=384*1024*1024
 
 
 def download(path):
@@ -104,8 +106,28 @@ def prepare_architecture(entries, output, acquire):
     return len(restored)
 
 
+def prepare_startup(startup, output, remaining_bytes):
+    entries=[startup['graph'],startup['layout']]
+    if fast:=startup.get('fast'):
+        entries.extend([fast['graph'],fast['layout'],*fast['details']])
+    request={'cache':os.environ.get('PAGES_PREVIEW_CACHE') or None,
+             'entries':entries,'remaining_bytes':remaining_bytes}
+    result=subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
+        'preview-startup',str(output)],input=json.dumps(request).encode(),capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors='replace'))
+    report=json.loads(result.stdout)
+    count=report['network_bytes']
+    if type(count) is not int or not 0<=count<=remaining_bytes:
+        raise ValueError('Preview input budget exceeded: Atlas startup')
+    return count,report['reused_verified_objects']
+
+
 def build(output):
     if output.exists():raise ValueError('Preview directory already exists')
+    started=monotonic()
+    def progress(stage):
+        print(f'Preview {stage} complete after {monotonic()-started:.1f}s',file=sys.stderr,flush=True)
     shutil.copytree(ROOT/'site',output)
     from lib.visualize import mount_visualize
     mount_visualize(output)
@@ -126,7 +148,7 @@ def build(output):
         if raw is None:raw,transferred=download(path)
         else:transferred=0
         total+=transferred
-        if total>384*1024*1024:raise ValueError('Preview input budget exceeded: '+path)
+        if total>MAX_PREVIEW_BYTES:raise ValueError('Preview input budget exceeded: '+path)
         if expected and 'sha256:'+sha256(raw).hexdigest()!=expected:raise ValueError('Artifact digest mismatch: '+path)
         destination=output/path;destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
         return raw
@@ -149,6 +171,7 @@ def build(output):
         raise ValueError('Architecture history binding mismatch')
     graph=json.loads(acquire('data/pages-atlas-view.v1.json',current['atlas_graph_digest']))
     if graph['source_snapshot']['truth_release_digest']!=current['truth_release_digest']:raise ValueError('Graph release mismatch')
+    progress('index and graph checks')
     # A PR preview needs the current release, adjacent comparisons and baseline.
     # Keep the real history index, but bound downloaded Library observations as
     # the public archive grows. Production publication still retains all history.
@@ -157,8 +180,10 @@ def build(output):
     snapshot=prepare_library(preview_entries,acquire)
     if index.get('timeline'):
         timeline=index['timeline'];acquire(timeline['path'],timeline['digest'])
+    progress('Library')
     # Exercise all published Evolution observations in the bound history.
     reused_history=prepare_architecture(architecture['entries'],output,acquire)
+    progress('architecture history')
     # Optional diagnostics are still validated by their existing client boundary.
     from urllib.error import HTTPError
     try:acquire('data/version-status.v1.json')
@@ -171,13 +196,15 @@ def build(output):
     (output / ASSET_PATH).write_bytes(canonical(fetch_cache('the-omega-institute/trureturing-pages', BASE)) + b'\n')
     from lib.publication_previews import prepare_previews
     prepare_previews(output)
+    progress('research inputs')
     render_knowledge_site(graph,output)
+    progress('knowledge pages')
     render_research(snapshot,output,current)
-    for key in ('graph','layout'):
-        entry=startup[key];acquire(entry['path'],entry['digest'])
-    if fast:=startup.get('fast'):
-        for entry in [fast['graph'],fast['layout'],*fast['details']]:
-            acquire(entry['path'],entry['digest'])
+    progress('research pages')
+    transferred,restored=prepare_startup(startup,output,MAX_PREVIEW_BYTES-total)
+    total+=transferred
+    reused+=restored
+    progress('startup files')
     subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
         'preview-transport',str(output)],check=True)
     report={'source':'published-pages-data','truth_release_digest':current['truth_release_digest'],

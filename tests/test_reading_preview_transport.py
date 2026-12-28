@@ -138,6 +138,72 @@ class ReadingPreviewTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Archived snapshot binding mismatch'):
                 preview.prepare_library(crossed, acquire)
 
+    def test_startup_batch_restores_verified_artifacts_without_network_and_bounds_misses(self):
+        with TemporaryDirectory() as root:
+            cache = Path(root) / "cache"
+            (cache / "data/atlas-startup").mkdir(parents=True)
+            def artifact(label):
+                raw = gzip.compress(label.encode())
+                key = sha256(raw).hexdigest()
+                path = f"data/atlas-startup/{key}.json.gz"
+                (cache / path).write_bytes(raw)
+                return {"path": path, "bytes": len(raw), "digest": "sha256:" + key}
+
+            graph, layout = artifact("graph"), artifact("layout")
+            entries = [graph, layout, artifact("fast graph"), artifact("fast layout")]
+            entries.extend(artifact(str(i)) for i in range(64))
+            startup = {"graph": graph, "layout": layout, "fast": {
+                "graph": entries[2], "layout": entries[3], "details": entries[4:]}}
+            site = Path(root) / "site"
+            (site / "data").mkdir(parents=True)
+            with patch.dict(preview.os.environ, {"PAGES_PREVIEW_CACHE": str(cache)}):
+                self.assertEqual(preview.prepare_startup(startup, site, 0), (0, 68))
+                for entry in entries:
+                    path = entry["path"]
+                    self.assertEqual((cache / path).read_bytes(), (site / path).read_bytes())
+                with self.assertRaises(ValueError):
+                    preview.prepare_startup(startup, site, 0)
+                for case, stale in (("absent", None), ("changed", b"wrong")):
+                    broken = Path(root) / case
+                    (broken / "data").mkdir(parents=True)
+                    path = graph["path"]
+                    if stale is None:
+                        (cache / path).unlink()
+                    else:
+                        (cache / path).write_bytes(stale)
+                    with self.assertRaisesRegex(ValueError, "budget exhausted"):
+                        preview.prepare_startup(startup, broken, 0)
+                    self.assertFalse((broken / path).exists())
+
+    def test_startup_batch_rejects_crossed_coordinates_wrong_lengths_and_links(self):
+        raw = gzip.compress(b'{"graph":[]}')
+        digest = sha256(raw).hexdigest()
+        path = f"data/atlas-startup/{digest}.json.gz"
+        entry = {"path": path, "digest": "sha256:" + digest, "bytes": len(raw)}
+        with TemporaryDirectory() as root:
+            cache = Path(root) / "cache"
+            (cache / "data/atlas-startup").mkdir(parents=True)
+            (cache / path).write_bytes(raw)
+            with patch.dict(preview.os.environ, {"PAGES_PREVIEW_CACHE": str(cache)}):
+                for i, change in enumerate([
+                    {"digest": "sha256:" + "0" * 64}, {"path": path[:-3]},
+                    {"path": path.replace("atlas-startup", "library")},
+                    {"path": path.replace("data/", "data/../data/")},
+                    {"bytes": len(raw) + 1}, {"bytes": 100_000_001}, {"bytes": 0},
+                ]):
+                    site = Path(root) / str(i)
+                    (site / "data").mkdir(parents=True)
+                    item = dict(entry, **change)
+                    with self.subTest(change=change), self.assertRaises(ValueError):
+                        preview.prepare_startup({"graph": item, "layout": item}, site, 0)
+                    self.assertFalse((site / path).exists())
+                site = Path(root) / "linked"
+                site.mkdir()
+                (site / "data").symlink_to(cache / "data", target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, "symlinks"):
+                    preview.prepare_startup({"graph": entry, "layout": entry}, site, 0)
+                self.assertEqual((cache / path).read_bytes(), raw)
+
     def test_native_graph_transport_counts_compressed_network_bytes_before_expansion(self):
         artifact = b'{"original":"' + b'x' * 10000 + b'"}\n'
         transferred = len(gzip.compress(artifact)) + 321
