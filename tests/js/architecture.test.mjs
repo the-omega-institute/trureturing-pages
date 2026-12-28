@@ -108,6 +108,67 @@ test("snapshots are deterministic, validate domain totals and do not include cam
   assert.throws(() => validateSnapshot(bad), /distribution/);
   assert.equal(JSON.stringify(snapshot).includes('"x"'), false);
 });
+test("history verifies counters independently of node ordering and repeated paths", () => {
+  const source = graph();
+  // The direct A -> D shortcut must not count D twice or shorten its depth.
+  source.edges.push({ source: "A", target: "D", layer: "module-import" });
+  const snapshot = snapshotFromGraph(source, digest("b"));
+  snapshot.nodes.reverse();
+  snapshot.dependency_edges.reverse();
+  const original = structuredClone(snapshot);
+  assert.equal(validateSnapshot(snapshot), snapshot);
+  assert.deepEqual(snapshot, original);
+  for (const alter of [
+    (a, d) => { d.depth = 1; },
+    (a, d) => { d.depth = 2 ** 32 + 2; },
+    a => { a.direct--; },
+    a => { a.coverage = 1; a.domains = [["Quantum", 3]]; },
+    a => { a.out_degree = 0; },
+    a => { a.descendant_count = 0; },
+    a => { a.true_depth = 1; },
+  ]) {
+    const bad = structuredClone(snapshot);
+    alter(bad.nodes.find(n => n.id === "A"), bad.nodes.find(n => n.id === "D"));
+    assert.throws(() => validateSnapshot(bad), /metrics/);
+  }
+  const legacy = structuredClone(snapshot);
+  delete legacy.dependency_edges;
+  assert.equal(validateSnapshot(legacy), legacy);
+});
+
+test("history retains exact release values when reusing repeated imports and labels", async t => {
+  const snapshots = [], files = new Map(), entries = [];
+  for (const release of ["a", "b", "c"]) {
+    const value = graph(release);
+    if (release !== "a") value.nodes.push({id: "E", kind: "truth", domain: "Digit"});
+    if (release === "c") {
+      value.nodes[0].human_title = "A different title";
+      value.edges.push({source:"D",target:"E",layer:"module-import"});
+    }
+    const snapshot = snapshotFromGraph(value, await sha256(JSON.stringify(value)));
+    const text = JSON.stringify(snapshot), key = await sha256(text);
+    const path = `data/architecture/${key.slice(7)}.json`;
+    snapshots.push(snapshot);
+    files.set("/" + path, text);
+    entries.push({path, digest:key, truth_release_digest:snapshot.truth_release_digest,
+      atlas_graph_digest:snapshot.atlas_graph_digest});
+  }
+  const index = {schema_version:"pages-architecture-history.v1",current_truth_release_digest:digest("c"),entries};
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.pathname.endsWith("pages-archive-locations.v1.json")) return new Response("", {status:404});
+    return url.pathname.endsWith("architecture-history.v1.json") ? Response.json(index) : new Response(files.get(url.pathname));
+  });
+  const result = await loadHistory("https://history.test/", digest("c"), entries.at(-1).atlas_graph_digest);
+  assert.deepEqual(result, snapshots);
+  assert.equal(result[0].nodes[0].domains, result[1].nodes[0].domains);
+  assert.equal(result[0].dependency_edges[0], result[2].dependency_edges[0]);
+  assert.throws(() => { result[0].nodes[0].domains[0][1]++; }, TypeError);
+  assert.throws(() => { result[0].dependency_edges[0][0] = "other"; }, TypeError);
+  assert.notEqual(result[0].nodes[0].share, result[1].nodes[0].share);
+  assert.notEqual(result[1].nodes[0].domains, result[2].nodes[0].domains);
+  files.set("/" + entries[1].path, "\uFEFF" + files.get("/" + entries[1].path));
+  await assert.rejects(loadHistory("https://history.test/", digest("c")), /digest mismatch/);
+});
 test("trajectory separates absolute growth from normalized support, absence and analysis changes", () => {
   const first = snapshotFromGraph(graph(), digest("b"));
   const secondGraph = graph("c");

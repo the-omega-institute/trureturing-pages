@@ -131,6 +131,9 @@ test('growth preserves gaps without duplicating identities or claiming new impor
   const history=growthHistory([growSnapshot([a,b],[['a','b']]),growSnapshot([a]),{nodes:[a,b]},growSnapshot([a,b],[['a','b']])]);
   assert.equal(history.cohorts.length,2);
   const absent=growthFrame(history,1).nodes.find(n=>n.nodes[0].id==='b');
+  assert.equal(history.membership.get("0\0b"),absent.id);
+  assert.equal(history.membership.has("1\0b"),false);
+  assert.equal(history.membership.get("2\0b"),absent.id);
   assert.equal(absent.active,0);assert.equal(absent.last,0);
   const returned=growthFrame(history,3).nodes.find(n=>n.nodes[0].id==='b');
   assert.equal(returned.born,0);assert.equal(returned.active,1);
@@ -148,6 +151,7 @@ test('growth starts a fresh baseline at analysis boundaries, without invented co
   const history=growthHistory([first,second]);
   assert.deepEqual(history.boundaries,[1]);
   assert.equal(history.cohorts.length,4);
+  assert.notEqual(history.membership.get("0\0a"),history.membership.get("1\0a"));
   assert.ok(history.cohorts.every(n=>n.baseline));
   for(const edge of history.edges) {
     const source=history.cohorts.find(n=>n.id===edge.source),target=history.cohorts.find(n=>n.id===edge.target);
