@@ -82,21 +82,30 @@ including manual and automatic calls on `dev`. The existing exclusive group,
 admission, freshness, ingestion, permissions and environment remain in force.
 
 Release inventory acquisition runs in the Rust `pages-release-inventory` provider.
-It reads ten releases per page, preserving all release and asset metadata, with
-the existing 16 MiB response limit and a 128 MiB / 1,000-page inventory limit.
+It requests 50 releases per page. If a page exceeds 16 MiB, the reader discards
+it without parsing and resumes at the same offset with ten releases per page
+for the rest of that observation. The offset counts every previously accepted
+release ID, including unrelated cache releases. A ten-release response over
+16 MiB fails. Each observation allows 1,000 page reads including the oversized
+response, fewer than 10,000 raw releases and 128 MiB of retained metadata.
+All asset metadata for retained releases is preserved. The release reader must
+have authenticated access to list more than GitHub's first 1,000 public results.
 If new releases shift pagination offsets, Rust discards the partial observation
 and restarts from page one with a new observation nonce, for at most three
 complete attempts. Invalid metadata and exhausted observations still fail.
-Diagnostic branch reads use `pages-observation-read`: the Rust reader retries
-transient HTTP/transport failures at most three times and preserves explicit
-404 handling. Python only adapts the command response; diagnostic writes are
-not retried after an ambiguous response.
-The upstream's module-cache releases made a 100-release page exceed 16 MiB;
-smaller pages preserve the byte limit while allowing complete observations.
+
+The upstream's module-cache releases made a 100-release page exceed 16 MiB.
+Replaying the December 28, 2026 inventory of 1,949 upstream releases took 39 reads
+instead of 195, with identical retained records and order.
 Transient requests have three attempts and a 30-second timeout. Invalid JSON,
 duplicate object keys, persistently repeated release IDs and exhausted bounds fail the
-observation. Python entry points only invoke the native reader; the existing
-release selection, provenance and ingestion gates consume its complete result.
+observation. The existing release selection, provenance and ingestion gates
+consume the complete result.
+
+The Rust `pages-observation-read` reader makes up to three attempts on
+transient HTTP and transport failures when reading the diagnostic branch.
+It preserves explicit 404 handling. Python adapts the command response.
+Diagnostic writes are never retried after an ambiguous response.
 
 `pending` is exactly the existing planner's entire missing list, **including**
 blocked releases; `blocked` is its pre-tip subset, not an additional disjoint

@@ -6,11 +6,14 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::{collections::HashSet, fmt, io::Read, time::Duration};
 
-pub const PAGE_SIZE: usize = 10;
+pub const PAGE_SIZE: usize = 50;
+const SMALL_PAGE_SIZE: usize = 10;
+const _: () = assert!(PAGE_SIZE.is_multiple_of(SMALL_PAGE_SIZE));
 pub const PAGE_BYTES: usize = 16 * 1024 * 1024;
 const INVENTORY_BYTES: usize = 128 * 1024 * 1024;
 const PUBLICATION_WORKERS: usize = 8;
 const MAX_PAGES: usize = 1000;
+const MAX_RELEASES: usize = 10_000;
 const PAGINATION_RETRIES: usize = 3;
 const CHANGED: &str = "release listing changed during pagination; retry the observation";
 const RECORD: &str = "truth-release-publication.v1.json";
@@ -179,15 +182,23 @@ fn needed_by_pages(repository: &str, row: &Value) -> bool {
 }
 
 fn collect(
-    mut read: impl FnMut(usize) -> Result<Vec<u8>, String>,
+    mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
     keep: impl Fn(&Value) -> bool,
 ) -> Result<Value, String> {
     let mut releases = Vec::new();
     let mut ids = HashSet::new();
     let mut total = 0;
-    for page in 1..=MAX_PAGES {
-        let raw = read(page)?;
+    let mut page_size = PAGE_SIZE;
+    for _ in 0..MAX_PAGES {
+        // Every complete page, including discarded cache rows, contributes to
+        // the offset. A 50-row page 2 resumes at 10-row page 6, never page 2.
+        let page = ids.len() / page_size + 1;
+        let raw = read(page, page_size)?;
         if raw.len() > PAGE_BYTES {
+            if page_size > SMALL_PAGE_SIZE {
+                page_size = SMALL_PAGE_SIZE;
+                continue;
+            }
             return Err(format!("release page {page} exceeds 16 MiB metadata bound"));
         }
         let Strict(Value::Array(rows)) = serde_json::from_slice(&raw)
@@ -195,8 +206,8 @@ fn collect(
         else {
             return Err("release listing must be an array".into());
         };
-        let last_page = rows.len() < PAGE_SIZE;
-        if rows.len() > PAGE_SIZE {
+        let last_page = rows.len() < page_size;
+        if rows.len() > page_size {
             return Err("release page exceeds requested item bound".into());
         }
         for row in rows {
@@ -217,6 +228,10 @@ fn collect(
                 }
                 releases.push(row);
             }
+        }
+        // The original 1,000 ten-row pages had to end in a short page.
+        if ids.len() >= MAX_RELEASES {
+            break;
         }
         if last_page {
             return Ok(releases.into());
@@ -255,7 +270,7 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
         })
         .collect();
     let mut inventory = observe_consistent(
-        |pagination_attempt, page| {
+        |pagination_attempt, page, page_size| {
             for attempt in 0..3 {
                 let mut request = client
                     .get(format!(
@@ -264,7 +279,7 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
                     .header("Accept", "application/vnd.github+json")
                     .header("Cache-Control", "no-cache")
                     .query(&[
-                        ("per_page", PAGE_SIZE.to_string()),
+                        ("per_page", page_size.to_string()),
                         ("page", page.to_string()),
                         (
                             "pages_observation",
@@ -338,12 +353,15 @@ pub fn fetch(repository: &str, token: &str) -> Result<Value, String> {
 }
 
 fn observe_consistent(
-    mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+    mut read: impl FnMut(usize, usize, usize) -> Result<Vec<u8>, String>,
     mut pause: impl FnMut(Duration),
     keep: impl Fn(&Value) -> bool,
 ) -> Result<Value, String> {
     for pagination_attempt in 0..PAGINATION_RETRIES {
-        let result = collect(|page| read(pagination_attempt, page), &keep);
+        let result = collect(
+            |page, page_size| read(pagination_attempt, page, page_size),
+            &keep,
+        );
         match result {
             Ok(value) => return Ok(value),
             Err(error) if error == CHANGED && pagination_attempt + 1 < PAGINATION_RETRIES => {
@@ -435,13 +453,14 @@ mod tests {
         let mut reads = Vec::new();
         let mut waits = Vec::new();
         let result = observe_consistent(
-            |attempt, page| {
+            |attempt, page, size| {
                 reads.push((attempt, page));
+                assert_eq!(size, PAGE_SIZE);
                 Ok(match (attempt, page) {
                     (0, 1) => rows(1, PAGE_SIZE),
-                    (0, 2) => rows(10, 1), // New release shifted the second page.
+                    (0, 2) => rows(PAGE_SIZE, 1), // New release shifted the second page.
                     (1, 1) => rows(100, PAGE_SIZE),
-                    (1, 2) => rows(110, 1),
+                    (1, 2) => rows(100 + PAGE_SIZE, 1),
                     _ => panic!("unexpected observation read"),
                 })
             },
@@ -451,16 +470,16 @@ mod tests {
         .unwrap();
         assert_eq!(reads, [(0, 1), (0, 2), (1, 1), (1, 2)]);
         assert_eq!(waits, [Duration::from_secs(1)]);
-        assert_eq!(result.as_array().unwrap().len(), 11);
+        assert_eq!(result.as_array().unwrap().len(), PAGE_SIZE + 1);
         assert_eq!(result[0]["id"], 100);
-        assert_eq!(result[10]["id"], 110);
+        assert_eq!(result[PAGE_SIZE]["id"], 100 + PAGE_SIZE);
     }
 
     #[test]
     fn repeatedly_moving_listing_exhausts_three_observations_without_partial_success() {
         let mut starts = Vec::new();
         let result = observe_consistent(
-            |attempt, page| {
+            |attempt, page, _| {
                 if page == 1 {
                     starts.push(attempt);
                 }
@@ -479,12 +498,11 @@ mod tests {
             b"{}".to_vec(),
             b"[{\"id\":1,\"id\":2}]".to_vec(),
             rows(1, PAGE_SIZE + 1),
-            vec![b' '; PAGE_BYTES + 1],
         ] {
             let mut reads = 0;
             assert!(
                 observe_consistent(
-                    |_, _| {
+                    |_, _, _| {
                         reads += 1;
                         Ok(raw.clone())
                     },
@@ -498,7 +516,7 @@ mod tests {
         let mut reads = 0;
         assert!(
             observe_consistent(
-                |_, _| {
+                |_, _, _| {
                     reads += 1;
                     Err("offline".into())
                 },
@@ -511,28 +529,143 @@ mod tests {
     }
 
     #[test]
+    fn oversized_page_resumes_at_the_raw_offset_and_stays_small() {
+        let mut reads = Vec::new();
+        let result = collect(
+            |page, size| {
+                reads.push((page, size));
+                Ok(match (page, size) {
+                    (1, 50) => rows(1, 50),
+                    (2, 50) => vec![0; PAGE_BYTES + 1],
+                    (6, 10) => rows(51, 10),
+                    (7, 10) => rows(61, 2),
+                    _ => panic!("skipped or repeated rows"),
+                })
+            },
+            |row| row["id"].as_u64().unwrap() % 2 == 1,
+        )
+        .unwrap();
+        assert_eq!(reads, [(1, 50), (2, 50), (6, 10), (7, 10)]);
+        let expected: Vec<_> = (1..=62).step_by(2).map(|id| json!({"id":id})).collect();
+        assert_eq!(result, Value::Array(expected));
+    }
+
+    #[test]
+    fn duplicate_filtered_id_after_a_size_change_restarts_the_entire_observation() {
+        let mut reads = Vec::new();
+        let result = observe_consistent(
+            |attempt, page, size| {
+                reads.push((attempt, page, size));
+                Ok(match (attempt, page, size) {
+                    (0, 1, 50) => rows(1, 50),
+                    (0, 2, 50) => vec![0; PAGE_BYTES + 1],
+                    (0, 6, 10) => rows(50, 2),
+                    (1, 1, 50) => rows(100, 1),
+                    _ => panic!("unexpected read"),
+                })
+            },
+            |wait| assert_eq!(wait, Duration::from_secs(1)),
+            |row| row["id"] != 50,
+        )
+        .unwrap();
+        assert_eq!(reads, [(0, 1, 50), (0, 2, 50), (0, 6, 10), (1, 1, 50)]);
+        assert_eq!(result, json!([{"id":100}]));
+    }
+
+    #[test]
+    fn a_small_page_still_enforces_byte_and_item_limits_without_restarting() {
+        for (raw, message) in [
+            (vec![0; PAGE_BYTES + 1], "exceeds 16 MiB"),
+            (rows(1, SMALL_PAGE_SIZE + 1), "exceeds requested item bound"),
+        ] {
+            let mut reads = Vec::new();
+            let result = observe_consistent(
+                |attempt, page, size| {
+                    reads.push((attempt, page, size));
+                    Ok(if size == PAGE_SIZE {
+                        vec![0; PAGE_BYTES + 1]
+                    } else {
+                        raw.clone()
+                    })
+                },
+                |_| panic!("retried a malformed observation"),
+                |_| true,
+            );
+            assert!(result.unwrap_err().contains(message));
+            assert_eq!(reads, [(0, 1, 50), (0, 1, 10)]);
+        }
+    }
+
+    #[test]
+    fn wider_pages_do_not_raise_the_original_raw_inventory_bound() {
+        for count in [9_999usize, 10_000] {
+            let mut reads = 0;
+            let result = collect(
+                |page, size| {
+                    reads += 1;
+                    let offset = (page - 1) * size;
+                    Ok(rows(offset + 1, (count - offset).min(size)))
+                },
+                |_| false,
+            );
+            assert_eq!(reads, 200);
+            if count == 9_999 {
+                assert_eq!(result.unwrap(), json!([]));
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "release inventory exceeds pagination bound"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_oversized_read_counts_toward_the_page_budget() {
+        let mut reads = 0;
+        let result = collect(
+            |page, size| {
+                reads += 1;
+                if reads == 1 {
+                    return Ok(vec![0; PAGE_BYTES + 1]);
+                }
+                assert_eq!(size, SMALL_PAGE_SIZE);
+                Ok(rows((page - 1) * size + 1, size))
+            },
+            |_| false,
+        );
+        assert_eq!(reads, MAX_PAGES);
+        assert_eq!(
+            result.unwrap_err(),
+            "release inventory exceeds pagination bound"
+        );
+    }
+
+    #[test]
     fn reads_every_page_and_preserves_publication_and_asset_metadata() {
         let mut pages = Vec::new();
-        let result = collect(|page| {
+        let count = 2 * PAGE_SIZE + 1;
+        let result = collect(|page, size| {
             pages.push(page);
-            let start = (page - 1) * PAGE_SIZE;
-            Ok(serde_json::to_vec(&(start..(start + PAGE_SIZE).min(21)).map(|i|
+            let start = (page - 1) * size;
+            Ok(serde_json::to_vec(&(start..(start + size).min(count)).map(|i|
                 json!({"id":i+1,"tag_name":format!("release-{i}"),"assets":[{"size":42}],"draft":false}))
                 .collect::<Vec<_>>()).unwrap())
         }, |_| true).unwrap();
         assert_eq!(pages, [1, 2, 3]);
-        assert_eq!(result.as_array().unwrap().len(), 21);
-        assert_eq!(result[20]["assets"][0]["size"], 42);
+        assert_eq!(result.as_array().unwrap().len(), count);
+        assert_eq!(result[count - 1]["assets"][0]["size"], 42);
     }
 
     #[test]
     fn unrelated_cache_metadata_does_not_exhaust_publication_inventory() {
-        let body = "x".repeat(1_500_000);
+        let body = "x".repeat(15_000_000 / PAGE_SIZE);
         let cache = format!(r#","tag_name":"lean-modules-cache","body":"{body}""#);
         let pages = INVENTORY_BYTES / (PAGE_SIZE * body.len()) + 1;
         let final_page = pages + 1;
         let result = collect(
-            |page| {
+            |page, size| {
+                assert_eq!(size, PAGE_SIZE);
                 if page == final_page {
                     return Ok(serde_json::to_vec(&[
                         json!({"id":page * PAGE_SIZE,"tag_name":"truth-release-final","assets":[{"size":42}]}),
@@ -570,12 +703,12 @@ mod tests {
             vec![b' '; PAGE_BYTES + 1],
             serde_json::to_vec(&vec![json!({"id":1}); PAGE_SIZE + 1]).unwrap(),
         ] {
-            assert!(collect(|_| Ok(raw.clone()), |_| true).is_err());
+            assert!(collect(|_, _| Ok(raw.clone()), |_| true).is_err());
         }
-        assert!(collect(|_| Err("offline".into()), |_| true).is_err());
+        assert!(collect(|_, _| Err("offline".into()), |_| true).is_err());
         assert!(
             collect(
-                |_| Ok(serde_json::to_vec(
+                |_, _| Ok(serde_json::to_vec(
                     &(1..=PAGE_SIZE)
                         .map(|id| json!({"id":id}))
                         .collect::<Vec<_>>()
