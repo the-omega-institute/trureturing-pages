@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from lib import literature
 from lib.discovery import build_index
 from lib.human_labels import enrich_graph
 from lib.literature import literature_identity, parse_citations
@@ -15,6 +16,35 @@ def snapshot_fixture():
 
 
 class BridgeTests(unittest.TestCase):
+    def test_documents_without_attribution_skip_markdown_and_both_roles_still_parse(self):
+        with patch.object(literature.MARKDOWN, 'parse', side_effect=AssertionError('no citation marker')):
+            self.assertEqual(parse_citations('# Title\n\n*Formalization.* `D5/One.test`'), [])
+        for role in ('Citation', 'Acknowledgement'):
+            line = f'*{role}.* Author (2025). *Title*. URL: <https://example.org/paper>.'
+            self.assertEqual(parse_citations(line)[0]['role'], role.lower())
+
+    def test_block_structure_preserves_raw_titles_attribution_and_heading_reset(self):
+        cite = '*Citation.* A. Author (2025). *A [literal](https://example.org/link) title*. URL: <https://example.org/paper>.'
+        thanks = '*Acknowledgement.* B. Author (2024). *Other Work*. DOI: [10.1000/EXAMPLE](https://doi.org/10.1000/EXAMPLE).'
+        text = '\r\n\r\n'.join([
+            '> *Formalization.* `D5/One.test`', '> ' + cite, '> ' + cite,
+            '    ' + thanks, '<!--\n' + thanks + '\n-->', 'Next section\n-------',
+            '- ' + thanks, '~~~\n' + cite + '\n~~~',
+        ])
+        with patch.object(literature.MARKDOWN.inline, 'parse', side_effect=AssertionError('unused inline children')):
+            first, second = parse_citations(text)
+        self.assertEqual(first['declaration_gid'], 'D5/One.test')
+        self.assertEqual(first['title'], 'A [literal](https://example.org/link) title')
+        self.assertIsNone(second['declaration_gid'])
+        self.assertEqual(second['identity'], 'doi:10.1000/example')
+        self.assertEqual(second['source_url'], 'https://doi.org/10.1000/EXAMPLE')
+
+    def test_only_real_attributions_require_valid_public_urls(self):
+        line = '*Citation.* Author (2025). *Title*. URL: <ftp://example.org/paper>.'
+        self.assertEqual(parse_citations('~~~\n' + line + '\n~~~'), [])
+        with self.assertRaisesRegex(ValueError, 'public HTTP'):
+            parse_citations(line)
+
     def test_canonical_identifiers_and_safe_urls(self):
         self.assertEqual(literature_identity('https://doi.org/10.1000/ABC')[0], 'doi:10.1000/abc')
         self.assertEqual(literature_identity('https://arxiv.org/html/2509.16034v1#S3')[0], 'arxiv:2509.16034')

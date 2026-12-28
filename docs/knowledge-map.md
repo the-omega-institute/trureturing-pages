@@ -7,12 +7,12 @@ their human presentation. The knowledge map does not recompute truth, infer
 missing dependencies, or promote explanatory prose into mathematical
 authority.
 
-The deployed site has two complementary surfaces:
+The deployed site exposes the following views.
 
-- `dag.html` is the interactive global dependency map;
-- `knowledge/` is the static concept index and current per-node view;
-- `release/<release-digest>/node/<node-hash>/` is an immutable per-release
-  concept view.
+- `atlas.html` shows the interactive global dependency map.
+- `knowledge/` serves the static concept index and current per-node pages.
+- `release/<release-digest>/node/<node-hash>/` opens the Library reader at the
+  requested immutable release and node.
 
 The stable page key is `sha256(node.id)`. A title or repository path may evolve
 without breaking the node URL inside one release coordinate.
@@ -27,6 +27,12 @@ published.
 The release workflow checks out Blueprint at the truth release's exact source
 commit. The graph, Blueprint exposition, and source links therefore share one
 source coordinate.
+
+Blueprint citations and acknowledgements retain the source text and its
+declaration association. Files without either marker have no attributions.
+For candidate files the CommonMark block parser separates prose from code
+examples and identifies headings that reset the declaration. The reader uses
+the raw text of each inline token, so it can skip formatting the child tokens.
 
 ## Authority layers
 
@@ -51,9 +57,10 @@ The interactive DAG keeps dependency direction top to bottom. Selecting a node:
 - links to the static concept page;
 - preserves search, state filters, layer filters, pan, zoom, and fit.
 
-The static node page contains a small direct-neighborhood SVG, relation lists,
-exact source links, and the immutable release coordinate. It remains useful
-without JavaScript.
+The static node page places the current concept between linked prerequisites
+and consequences. It retains the other relation lists, exact source links and
+immutable release coordinate without JavaScript. The interactive map reuses
+the lists once the relationship data passes verification.
 
 ## Freshness
 
