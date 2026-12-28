@@ -420,7 +420,7 @@ the 1,000,000,000-byte limit before upload.
 
 For planning and publication, `public_bytes` counts the public content before
 the two generated maps and the HTML adapter. `public_upper_bound_bytes` adds
-the archive location map's 8 MiB maximum, the public input map's 4 MiB maximum
+the archive location map's 12 MiB maximum, the public input map's 4 MiB maximum
 and at most one adapter tag per public HTML file at its actual directory depth.
 The publisher replaces both maps, so their presence in a retry or staging input
 does not consume a second reserve. Staging validates both maps and reports the
@@ -438,7 +438,15 @@ batch or the final Pages deployment fails.
 When the small root index changes, the publisher retains the verified bytes it
 already read and seeds that one old blob into the final temporary batch. Git can
 then use it as a thin-pack delta base without lazy-fetching history blobs. The
-index remains bounded at 8 MiB. A retry reuses objects from completed batches.
+index is limited to 32,000 objects, 10,000 public input catalog entries and
+12 MiB. The size bound covers the longest permitted paths and the complete
+catalog at that object count. A retry reuses objects from completed batches.
+
+The publisher reads the pinned root tree, `data/` and its five allowed
+directories by Git tree SHA. This avoids the [7 MB recursive tree response
+limit](https://docs.github.com/en/rest/git/trees#get-a-tree) as release-specific
+Atlas shards accumulate. A truncated directory, a mismatched SHA or an
+unexpected path stops publication before any upload.
 
 The reference's `archive-index.v1.json` binds each object to its stable commit,
 Git blob, SHA-256 and byte count. The public site carries
