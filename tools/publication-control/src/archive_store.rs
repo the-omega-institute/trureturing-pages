@@ -26,6 +26,7 @@ const ARCHIVE_REF: &str = "notes/pages-archives";
 const SCHEMA: &str = "pages-archive-locations.v1";
 const PUBLIC_CAP: u64 = 1_000_000_000;
 const OBJECT_CAP: u64 = 100_000_000;
+const ARCHITECTURE_CAP: u64 = 16 * 1024 * 1024;
 // Covers the longest valid object paths and the complete gzip catalog.
 pub(crate) const MAP_CAP: u64 = 12 * 1024 * 1024;
 const ARCHIVE_OBJECT_CAP: usize = 32_000;
@@ -293,7 +294,7 @@ fn fetch_metered(base: &str, path: &str) -> Result<(Vec<u8>, u64), String> {
         return Ok((raw, transferred.get()));
     }
     let cap = if path.starts_with("data/architecture/") {
-        16 * 1024 * 1024
+        ARCHITECTURE_CAP
     } else {
         OBJECT_CAP
     };
@@ -973,6 +974,104 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
     )
 }
 
+/// Restore immutable observations into a new preview. Parse each full document
+/// without sending gigabytes through a pipe or allocating every node a second
+/// time before the browser loads it. Cache misses still use metered downloads.
+pub fn preview_architecture(cache: &Path, site: &Path, input: impl Read) -> Result<Value, String> {
+    #[derive(Deserialize)]
+    struct Entry {
+        path: String,
+        digest: String,
+        truth_release_digest: String,
+        atlas_graph_digest: String,
+    }
+    #[derive(Deserialize)]
+    struct Snapshot {
+        schema_version: String,
+        truth_release_digest: String,
+        atlas_graph_digest: String,
+    }
+    let mut index = Vec::new();
+    input
+        .take(ARCHITECTURE_CAP + 1)
+        .read_to_end(&mut index)
+        .map_err(|e| e.to_string())?;
+    if index.len() as u64 > ARCHITECTURE_CAP {
+        return Err("preview history exceeds bound".into());
+    }
+    let entries: Vec<Entry> = serde_json::from_slice(&index).map_err(|e| e.to_string())?;
+    let mut seen = BTreeSet::new();
+    for entry in &entries {
+        if !entry.path.starts_with("data/architecture/")
+            || !entry.path.ends_with(".json")
+            || entry.digest.strip_prefix("sha256:") != Some(archive_cache::coordinate(&entry.path)?)
+            || ![&entry.truth_release_digest, &entry.atlas_graph_digest]
+                .iter()
+                .all(|d| d.strip_prefix("sha256:").is_some_and(|v| hex(v, 64)))
+            || !seen.insert(&entry.path)
+        {
+            return Err("invalid preview architecture coordinate".into());
+        }
+    }
+    // The caller has already staged the fresh indexes in site/data. Require a
+    // private, previously absent history directory even when every entry misses.
+    if cache.is_symlink() || site.is_symlink() || site.join("data").is_symlink() {
+        return Err("preview history cannot follow symlinks".into());
+    }
+    fs::create_dir(site.join("data/architecture")).map_err(|e| e.to_string())?;
+    let restore = |entry: &Entry| -> Result<bool, String> {
+        let Some(raw) = archive_cache::read_bound(cache, &entry.path, &entry.digest)? else {
+            return Ok(false);
+        };
+        if raw.len() as u64 > ARCHITECTURE_CAP {
+            return Err("cached preview history exceeds bound".into());
+        }
+        let text = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+        let snapshot: Snapshot =
+            serde_json::from_str(text).map_err(|e| format!("{}: {e}", entry.path))?;
+        if !text.trim_start().starts_with('{')
+            || snapshot.schema_version != "pages-architecture-snapshot.v1"
+            || snapshot.truth_release_digest != entry.truth_release_digest
+            || snapshot.atlas_graph_digest != entry.atlas_graph_digest
+        {
+            return Err(format!(
+                "Architecture snapshot binding mismatch: {}",
+                entry.path
+            ));
+        }
+        public_inputs::replace(site, &entry.path, &raw)?;
+        Ok(true)
+    };
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(3)
+        .min(entries.len());
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for offset in 0..workers {
+            let entries = &entries;
+            jobs.push(scope.spawn(move || -> Result<Vec<usize>, String> {
+                let mut hits = Vec::new();
+                for i in (offset..entries.len()).step_by(workers) {
+                    if restore(&entries[i])? {
+                        hits.push(i);
+                    }
+                }
+                Ok(hits)
+            }));
+        }
+        let mut hits = Vec::new();
+        for job in jobs {
+            hits.extend(
+                job.join()
+                    .map_err(|_| "preview history worker panicked")??,
+            );
+        }
+        hits.sort_unstable();
+        Ok(json!(hits))
+    })
+}
+
 pub fn preview_transport(site: &Path) -> Result<Value, String> {
     let inventory = walk(site)?;
     let (inputs, _, compressed) = public_inputs::prepare(site, &inventory, &BTreeMap::new())?;
@@ -1036,6 +1135,112 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    fn preview_fixture(cache: &Path, bytes: &[u8]) -> Value {
+        let digest = public_inputs::digest(bytes);
+        let path = format!("data/architecture/{}.json", &digest[7..]);
+        public_inputs::replace(cache, &path, bytes).unwrap();
+        json!({"path":path,"digest":digest,
+            "truth_release_digest":public_inputs::digest(b"release"),
+            "atlas_graph_digest":public_inputs::digest(b"graph")})
+    }
+
+    #[test]
+    fn preview_architecture_rejects_crossed_bindings_and_malformed_documents() {
+        let cache = Temporary::new();
+        let snapshot = json!({"schema_version":"pages-architecture-snapshot.v1",
+            "truth_release_digest":public_inputs::digest(b"release"),
+            "atlas_graph_digest":public_inputs::digest(b"graph"), "nodes":[]});
+        let mut broken = vec![];
+        for field in [
+            "schema_version",
+            "truth_release_digest",
+            "atlas_graph_digest",
+        ] {
+            let mut wrong = snapshot.clone();
+            wrong[field] = public_inputs::digest(b"foreign").into();
+            broken.push(serde_json::to_vec(&wrong).unwrap());
+        }
+        let raw = serde_json::to_vec(&snapshot).unwrap();
+        for tail in [
+            b",\"nested\":[1,]}".as_slice(),
+            b",\"note\":\"\xff\"}",
+            b"}{}",
+        ] {
+            broken.push([&raw[..raw.len() - 1], tail].concat());
+        }
+        broken.push(
+            serde_json::to_vec(&json!([
+                snapshot["schema_version"],
+                snapshot["truth_release_digest"],
+                snapshot["atlas_graph_digest"]
+            ]))
+            .unwrap(),
+        );
+        for bytes in broken {
+            // The digest is correct even for corrupt documents.
+            let entry = preview_fixture(&cache.0, &bytes);
+            let site = Temporary::new();
+            fs::create_dir(site.0.join("data")).unwrap();
+            let index = json!([entry]).to_string();
+            assert!(preview_architecture(&cache.0, &site.0, index.as_bytes()).is_err());
+            assert!(!site.0.join(entry["path"].as_str().unwrap()).exists());
+        }
+    }
+
+    #[test]
+    fn preview_architecture_requires_distinct_exact_json_coordinates_before_restoring() {
+        let cache = Temporary::new();
+        let entry = preview_fixture(&cache.0, b"{}");
+        let path = entry["path"].as_str().unwrap();
+        let mut invalid = vec![json!([entry, entry])];
+        for other in [
+            format!("{path}.gz"),
+            path.replace("architecture", "library"),
+            path.replace("architecture", "../architecture"),
+            format!("data/architecture/{}.json", "b".repeat(64)),
+        ] {
+            let mut bad = entry.clone();
+            bad["path"] = other.into();
+            invalid.push(json!([bad]));
+        }
+        for field in ["digest", "truth_release_digest", "atlas_graph_digest"] {
+            let mut bad = entry.clone();
+            bad[field] = "sha256:invalid".into();
+            invalid.push(json!([bad]));
+        }
+        let site = Temporary::new();
+        fs::create_dir(site.0.join("data")).unwrap();
+        for index in invalid {
+            assert!(preview_architecture(&cache.0, &site.0, index.to_string().as_bytes()).is_err());
+            assert!(!site.0.join("data/architecture").exists());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn preview_architecture_rejects_links_in_cache_and_output() {
+        use std::os::unix::fs::symlink;
+        let cache = Temporary::new();
+        let foreign = Temporary::new();
+        let entry = preview_fixture(&foreign.0, b"{}");
+        let index = json!([entry]).to_string();
+        for link in ["data", "data/architecture"] {
+            let site = Temporary::new();
+            let target = site.0.join(link);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            symlink(&foreign.0, target).unwrap();
+            assert!(preview_architecture(&cache.0, &site.0, index.as_bytes()).is_err());
+        }
+        let site = Temporary::new();
+        fs::create_dir(site.0.join("data")).unwrap();
+        symlink(foreign.0.join("data"), cache.0.join("data")).unwrap();
+        assert!(
+            preview_architecture(&cache.0, &site.0, index.as_bytes())
+                .unwrap_err()
+                .contains("symlink")
+        );
+    }
+
     fn fixture(root: &Path, raw: &[u8]) -> Object {
         let path = format!("data/library/{:x}.json", Sha256::digest(raw));
         fs::create_dir_all(root.join("data/library")).unwrap();

@@ -65,6 +65,79 @@ class ReadingPreviewTransportTests(unittest.TestCase):
                 else:
                     self.assertNotIn(graph, calls)
 
+    def test_preview_restores_exact_architecture_bytes_and_downloads_only_misses(self):
+        graph = 'sha256:' + 'a' * 64
+        entries, files = [], {}
+        for letter in '12345':
+            binding = {'truth_release_digest': 'sha256:' + letter * 64, 'atlas_graph_digest': graph}
+            raw = (json.dumps({**binding, 'schema_version': 'pages-architecture-snapshot.v1',
+                               'nodes': [{'title': 'α'}]}, ensure_ascii=False, indent=2) + '\n').encode()
+            key = sha256(raw).hexdigest()
+            path = f'data/architecture/{key}.json'
+            entries.append({**binding, 'path': path, 'digest': 'sha256:' + key})
+            files[path] = raw
+
+        with TemporaryDirectory() as root:
+            cache = Path(root) / 'cache'
+            (cache / 'data/architecture').mkdir(parents=True)
+            for i, entry in enumerate(entries):
+                if i != 1:
+                    path = entry['path']
+                    (cache / path).write_bytes(b'stale' if i == 3 else files[path])
+            for enabled in (True, False):
+                output = Path(root) / str(enabled)
+                (output / 'data').mkdir(parents=True)
+                downloaded = []
+                def acquire(path, digest, *, use_cache):
+                    self.assertFalse(use_cache)
+                    self.assertEqual(digest, 'sha256:' + sha256(files[path]).hexdigest())
+                    downloaded.append(path)
+                    (output / path).parent.mkdir(parents=True, exist_ok=True)
+                    (output / path).write_bytes(files[path])
+                    return files[path]
+                with patch.dict(preview.os.environ, {'PAGES_PREVIEW_CACHE': str(cache) if enabled else ''}):
+                    count = preview.prepare_architecture(entries, output, acquire)
+                self.assertEqual(count, 3 if enabled else 0)
+                self.assertEqual(downloaded, [e['path'] for e in (entries[1::2] if enabled else entries)])
+                for path, raw in files.items():
+                    self.assertEqual((output / path).read_bytes(), raw)
+
+            crossed = dict(entries[0], atlas_graph_digest='sha256:' + 'b' * 64)
+            broken = Path(root) / 'bad'
+            (broken / 'data').mkdir(parents=True)
+            with patch.dict(preview.os.environ, {'PAGES_PREVIEW_CACHE': str(cache)}):
+                with self.assertRaisesRegex(ValueError, 'Architecture snapshot binding mismatch'):
+                    preview.prepare_architecture([crossed], broken, self.fail)
+            with patch.dict(preview.os.environ, {'PAGES_PREVIEW_CACHE': ''}):
+                with self.assertRaisesRegex(ValueError, 'Architecture snapshot binding mismatch'):
+                    preview.prepare_architecture([crossed], broken, lambda path, *a, **kw: files[path])
+
+    def test_preview_verifies_prior_library_documents_and_renders_only_the_latest(self):
+        entries, files = [], {}
+        for letter in '123':
+            binding = {'truth_release_digest': 'sha256:' + letter * 64,
+                       'atlas_graph_digest': 'sha256:' + 'a' * 64}
+            snapshot = {**binding, 'schema_version': 'pages-library-snapshot.v1',
+                        'graph': {'source_snapshot': {'truth_release_digest': binding['truth_release_digest']}}}
+            raw = gzip.compress(json.dumps(snapshot).encode())
+            key = sha256(raw).hexdigest()
+            path = f'data/library/{key}.json.gz'
+            entries.append({**binding, 'path': path, 'digest': 'sha256:' + key})
+            files[path] = raw
+        seen = []
+        def acquire(path, digest):
+            seen.append(path)
+            return files[path]
+        with patch.object(preview, 'archive_json', wraps=preview.archive_json) as materialize:
+            self.assertEqual(preview.prepare_library(entries, acquire), snapshot)
+            materialize.assert_called_once_with(entries[-1], files[entries[-1]['path']])
+            self.assertEqual(seen, list(files))
+        for i in range(len(entries)):
+            crossed = entries.copy()
+            crossed[i] = dict(entries[i], truth_release_digest='sha256:' + 'f' * 64)
+            with self.assertRaisesRegex(ValueError, 'Archived snapshot binding mismatch'):
+                preview.prepare_library(crossed, acquire)
+
     def test_native_graph_transport_counts_compressed_network_bytes_before_expansion(self):
         artifact = b'{"original":"' + b'x' * 10000 + b'"}\n'
         transferred = len(gzip.compress(artifact)) + 321

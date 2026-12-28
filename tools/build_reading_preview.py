@@ -67,6 +67,43 @@ def download(path):
         raise ValueError('Unsupported preview HTTP content encoding: '+encoding)
     return raw,transferred
 
+
+def prepare_library(entries, acquire):
+    # The browser needs all selected files, but only the latest graph is used
+    # by the renderer. Check each earlier document with the Library verifier.
+    for entry in entries[:-1]:
+        raw=acquire(entry['path'],entry['digest'])
+        check=subprocess.run([native_archive_binary(),'verify-snapshot',entry['path'],
+                        entry['truth_release_digest'],entry['atlas_graph_digest']],input=raw,capture_output=True)
+        if check.returncode:
+            raise ValueError('Archived snapshot binding mismatch: '+check.stderr.decode(errors='replace'))
+    current=entries[-1]
+    snapshot=archive_json(current,acquire(current['path'],current['digest']))
+    if any(snapshot.get(k)!=current[k] for k in ('truth_release_digest','atlas_graph_digest')):
+        raise ValueError('Archived snapshot binding mismatch')
+    return snapshot
+
+
+def prepare_architecture(entries, output, acquire):
+    # A missing or stale cache entry still goes through the original metered
+    # download. Only bytes checked and written by the verifier count as hits.
+    restored=set()
+    if cache:=os.environ.get('PAGES_PREVIEW_CACHE'):
+        result=subprocess.run([str(Path(native_archive_binary()).with_name('pages-archive-store')),
+            'preview-architecture',cache,str(output)],input=json.dumps(entries).encode(),
+            capture_output=True)
+        if result.returncode:
+            raise ValueError(result.stderr.decode(errors='replace'))
+        restored=set(json.loads(result.stdout))
+    for i,entry in enumerate(entries):
+        if i in restored:continue
+        payload=json.loads(acquire(entry['path'],entry['digest'],use_cache=False))
+        if (payload.get('schema_version')!='pages-architecture-snapshot.v1'
+                or any(payload.get(k)!=entry[k] for k in ('truth_release_digest','atlas_graph_digest'))):
+            raise ValueError('Architecture snapshot binding mismatch')
+    return len(restored)
+
+
 def build(output):
     if output.exists():raise ValueError('Preview directory already exists')
     shutil.copytree(ROOT/'site',output)
@@ -74,13 +111,13 @@ def build(output):
     mount_visualize(output)
     total=0
     reused=0
-    def acquire(path,expected=None):
+    def acquire(path,expected=None,*,use_cache=True):
         nonlocal total,reused
         if path.startswith('/') or '..' in path.split('/') or ':' in path:
             raise ValueError('Unsafe preview artifact path')
         raw=None
         cache=os.environ.get('PAGES_PREVIEW_CACHE')
-        if expected and cache:
+        if use_cache and expected and cache:
             result=subprocess.run([native_archive_binary(),'read-bound',cache,path,expected],capture_output=True)
             if result.returncode==0:
                 raw=result.stdout;reused+=1
@@ -107,28 +144,21 @@ def build(output):
     if (architecture.get('schema_version')!='pages-architecture-history.v1'
             or architecture.get('current_truth_release_digest')!=current['truth_release_digest']
             or not architecture.get('entries')
+            or architecture['entries'][-1].get('truth_release_digest')!=current['truth_release_digest']
             or architecture['entries'][-1].get('atlas_graph_digest')!=current['atlas_graph_digest']):
         raise ValueError('Architecture history binding mismatch')
     graph=json.loads(acquire('data/pages-atlas-view.v1.json',current['atlas_graph_digest']))
     if graph['source_snapshot']['truth_release_digest']!=current['truth_release_digest']:raise ValueError('Graph release mismatch')
-    snapshots=[]
     # A PR preview needs the current release, adjacent comparisons and baseline.
     # Keep the real history index, but bound downloaded Library observations as
     # the public archive grows. Production publication still retains all history.
     preview_entries = [index['entries'][0]] + index['entries'][-8:]
     preview_entries = list({entry['digest']: entry for entry in preview_entries}.values())
-    for entry in preview_entries:
-        snapshot=archive_json(entry,acquire(entry['path'],entry['digest']))
-        if snapshot.get('truth_release_digest')!=entry['truth_release_digest'] or snapshot.get('atlas_graph_digest')!=entry['atlas_graph_digest']:
-            raise ValueError('Archived snapshot binding mismatch')
-        snapshots.append(snapshot)
+    snapshot=prepare_library(preview_entries,acquire)
     if index.get('timeline'):
         timeline=index['timeline'];acquire(timeline['path'],timeline['digest'])
     # Exercise all published Evolution observations in the bound history.
-    for entry in architecture['entries']:
-        payload=json.loads(acquire(entry['path'],entry['digest']))
-        if any(payload.get(k)!=entry.get(k) for k in ('truth_release_digest','atlas_graph_digest')):
-            raise ValueError('Architecture snapshot binding mismatch')
+    reused_history=prepare_architecture(architecture['entries'],output,acquire)
     # Optional diagnostics are still validated by their existing client boundary.
     from urllib.error import HTTPError
     try:acquire('data/version-status.v1.json')
@@ -142,7 +172,7 @@ def build(output):
     from lib.publication_previews import prepare_previews
     prepare_previews(output)
     render_knowledge_site(graph,output)
-    render_research(snapshots[-1],output,current)
+    render_research(snapshot,output,current)
     for key in ('graph','layout'):
         entry=startup[key];acquire(entry['path'],entry['digest'])
     if fast:=startup.get('fast'):
@@ -152,10 +182,10 @@ def build(output):
         'preview-transport',str(output)],check=True)
     report={'source':'published-pages-data','truth_release_digest':current['truth_release_digest'],
         'atlas_graph_digest':current['atlas_graph_digest'],'source_commit':current['source_commit'],
-        'snapshot_count':len(snapshots),'architecture_count':len(architecture['entries']),
+        'snapshot_count':len(preview_entries),'architecture_count':len(architecture['entries']),
         'library_preview_paths':[entry['path'] for entry in preview_entries],
-        'problem_count':len(snapshots[-1]['problems']),'network_bytes':total,
-        'reused_verified_objects':reused,'deployment':False}
+        'problem_count':len(snapshot['problems']),'network_bytes':total,
+        'reused_verified_objects':reused+reused_history,'deployment':False}
     (output/'preview-inputs.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
 
