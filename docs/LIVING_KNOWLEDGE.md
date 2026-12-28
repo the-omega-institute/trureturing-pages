@@ -20,13 +20,18 @@ semantics and resource limits.
 
 ## Research
 
-The exporter reads `Problems/*.md` through Git at the source commit in the Atlas
-manifest, including sparse checkouts. The working tree is not release evidence.
+The exporter reads `Problems/*.md` and matching Blueprint resolution documents
+from the Git tree of the exact source commit in the Atlas manifest. The Rust
+reader uses one `git cat-file --batch` process per group, including on sparse
+checkouts. Each response must match the requested blob ID, type, byte count
+and recomputed Git hash. A missing object, invalid UTF-8 or a failed batch
+stops acquisition before any of its contents can be used.
 YAML and CommonMark enforce the existing catalog metadata and required sections.
-Numeric-looking arXiv IDs remain strings. Duplicate keys, missing titles or
-sections, unsafe slugs and invalid anchor lists still fail dossier parsing. Each
-such failure quarantines only that problem: the release can archive its valid
-truth nodes and remaining dossiers. Raw HTML and unsafe links are disabled.
+Numeric-looking arXiv IDs remain strings. A missing display title falls back
+to the slug. Duplicate keys, missing sections, unsafe slugs and invalid anchor
+lists fail dossier parsing. Each such failure quarantines only that problem.
+The release can archive its valid truth nodes and remaining dossiers. Raw HTML
+and unsafe links are disabled.
 Vendored KaTeX renders escaped TeX with trust disabled.
 
 Every new snapshot and its `data/library-history.v1.json` entry include
