@@ -93,20 +93,23 @@ class ProblemQuarantineTests(unittest.TestCase):
         self.assertEqual(repo, self.source_repo)
         if args == ("ls-tree", "-rz", self.commit):
             return b"".join(f"100644 blob {'1' * 40}\t{path}\0".encode() for path in self.sources)
-        if args[0] == "show":
-            self.assertTrue(args[1].startswith(self.commit + ":"))
-            return self.sources[args[1][41:]]
         self.assertEqual(args, ("grep", "-l", "-z", "-F", "scribe-open-problem-resolution-v",
                                 self.commit, "--", "Blueprint/*.md"))
         return b"".join(f"{self.commit}:{path}\0".encode() for path, text in self.sources.items()
                         if path.startswith("Blueprint/") and b"scribe-open-problem-resolution-v" in text)
+
+    def captured_blobs(self, repo, paths, objects):
+        self.assertEqual(repo, self.source_repo)
+        self.assertEqual(objects, {path: "1" * 40 for path in self.sources})
+        return {path: self.sources[path].decode() for path in paths}
 
     def add_resolution(self, slug):
         self.sources[BLUEPRINT] = marker(slug).encode()
         self.sources[FROZEN] = b'{"statement_id":"fixture"}'
 
     def ingest(self, output=None):
-        with patch.object(living_library, "git", side_effect=self.captured_git):
+        with patch.object(living_library, "git", side_effect=self.captured_git), \
+             patch.object(living_library, "read_source_blobs", side_effect=self.captured_blobs):
             return reconcile_releases.ingest_release(
                 self.bundle, self.graph_path, self.manifest_path, output or self.output,
                 source_repo=self.source_repo, expected_digest=self.release, now="2026-09-11T04:00:00Z")
@@ -303,12 +306,15 @@ class ProblemQuarantineTests(unittest.TestCase):
                 self.assert_unpublished()
 
     def test_git_read_and_decode_errors_are_outside_quarantine(self):
-        for command in ("ls-tree", "show", "grep"):
+        for command in ("ls-tree", "read-source-blobs", "grep"):
             def fail_read(repo, *args):
                 if args[0] == command:
                     raise subprocess.CalledProcessError(128, ["git", *args])
                 return self.captured_git(repo, *args)
-            with self.subTest(command=command), patch.object(living_library, "git", side_effect=fail_read):
+            blobs = (subprocess.CalledProcessError(1, [command])
+                     if command == "read-source-blobs" else self.captured_blobs)
+            with self.subTest(command=command), patch.object(living_library, "git", side_effect=fail_read), \
+                 patch.object(living_library, "read_source_blobs", side_effect=blobs):
                 with self.assertRaises(subprocess.CalledProcessError):
                     reconcile_releases.ingest_release(self.bundle, self.graph_path, self.manifest_path,
                         self.output, self.source_repo, expected_digest=self.release)
@@ -355,7 +361,8 @@ class ProblemQuarantineTests(unittest.TestCase):
         archive_path = self.output / entry["path"]
         archive_bytes = archive_path.read_bytes()
         archive_path.write_bytes(b"corrupt")
-        with patch.object(living_library, "git", side_effect=self.captured_git):
+        with patch.object(living_library, "git", side_effect=self.captured_git), \
+             patch.object(living_library, "read_source_blobs", side_effect=self.captured_blobs):
             with self.assertRaisesRegex(ValueError, "Archived Library snapshot failed verification"):
                 living_library.build_library(self.graph_path, self.manifest_path, self.output, self.source_repo)
         self.assertEqual(self.history_path.read_bytes(), history_bytes)

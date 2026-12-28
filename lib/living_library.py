@@ -103,6 +103,14 @@ def git(repo: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(repo), *args])
 
 
+def read_source_blobs(repo: Path, paths: list[str], objects: dict[str, str]) -> dict[str, str]:
+    """Read the exact tree objects in request order, independent of the checkout."""
+    ids = [objects[path] for path in paths]
+    raw = subprocess.check_output([native_archive_binary(), "read-source-blobs", str(repo)],
+                                  input=json.dumps(ids).encode())
+    return dict(zip(paths, map(json.loads, io.BytesIO(raw)), strict=True))
+
+
 def parse_problem(text: str, filename: str) -> dict:
     parts = text.split("\n---\n", 1)
     if not text.startswith("---\n") or len(parts) != 2:
@@ -177,11 +185,10 @@ def source_material(repo: Path, commit: str) -> tuple[list[dict], dict[str, str]
         if kind == "blob" and mode in ("100644", "100755"):
             objects[path.decode()] = object_id
     problems, quarantined = [], []
-    for path in sorted(objects):
-        if not (path.startswith("Problems/") and path.count("/") == 1 and path.endswith(".md")):
-            continue
-        # Source acquisition/decoding failures are release failures, not parse failures.
-        text = git(repo, "show", f"{commit}:{path}").decode()
+    problem_paths = sorted(path for path in objects
+                           if path.startswith("Problems/") and path.count("/") == 1 and path.endswith(".md"))
+    # Source acquisition and decoding must succeed before the individual parse boundary.
+    for path, text in read_source_blobs(repo, problem_paths, objects).items():
         filename = Path(path).name
         try:
             problem = parse_problem(text, filename)
@@ -195,11 +202,8 @@ def source_material(repo: Path, commit: str) -> tuple[list[dict], dict[str, str]
         if error.returncode != 1:
             raise
         matches = b""
-    blueprints = {}
-    for match in matches.split(b"\0"):
-        if match:
-            path = match.decode().removeprefix(commit + ":")
-            blueprints[path] = git(repo, "show", f"{commit}:{path}").decode()
+    blueprint_paths = [match.decode().removeprefix(commit + ":") for match in matches.split(b"\0") if match]
+    blueprints = read_source_blobs(repo, blueprint_paths, objects)
     from lib.problem_resolutions import bind_resolutions
     # The filename is the catalog's slug coordinate, even if metadata cannot be
     # parsed. Keep all binding/Frozen checks, including for withheld resolutions.

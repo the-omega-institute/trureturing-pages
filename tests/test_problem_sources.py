@@ -2,6 +2,7 @@
 import copy
 import itertools
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -174,26 +175,48 @@ class ProblemSourceTests(unittest.TestCase):
             living_library.render_research(snapshot, output, {"path": "data/example.json", "digest": "sha256:" + "b" * 64})
             self.assertIn(f'<a href="{url}">{url}</a>', (output / "research/test-question/index.html").read_text())
 
+    def test_batch_preserves_raw_text_order_and_fails_if_any_object_is_unreadable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            subprocess.run(["git", "init", "-q", repo], check=True)
+
+            def store(raw):
+                return subprocess.check_output(["git", "-C", repo, "hash-object", "-w", "--stdin"],
+                                               input=raw).decode().strip()
+
+            text = "Ω\r\nmultiline\n" * 12000
+            paths = ["z.md", "a\nnew line.md", "duplicate.md"]
+            objects = dict(zip(paths, [store(text.encode()), store(b""), store(text.encode())]))
+            docs = living_library.read_source_blobs(repo, paths, objects)
+            self.assertEqual(list(docs.items()), list(zip(paths, [text, "", text])))
+            self.assertEqual(living_library.read_source_blobs(repo, [], {}), {})
+            for bad in ["0" * 40, store(b"\xff")]:
+                with self.subTest(bad=bad), self.assertRaises(subprocess.CalledProcessError):
+                    living_library.read_source_blobs(repo, paths, {**objects, paths[-1]: bad})
+
     def test_verified_ingestion_preserves_url_and_reuses_receipts_idempotence_and_repair(self):
         bundle = FIXTURES / "truth-release"
         verified = vertical_smoke.verify_bundle(bundle)
         value = vertical_smoke.project_basic_dag(bundle, verified)
         value["synthetic"] = False
         source = OEIS_FILE.read_bytes()
-        tree = f"100644 blob {'1' * 40}\tProblems/{OEIS_FILE.name}\0".encode()
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            oid = subprocess.check_output(["git", "-C", root, "hash-object", "-w", "--stdin"],
+                                          input=source).decode().strip()
+            tree = f"100644 blob {oid}\tProblems/{OEIS_FILE.name}\0".encode()
             graph_path, manifest_path, output = root / "graph.json", root / "manifest.json", root / "site"
             raw = json.dumps(value).encode()
             graph_path.write_bytes(raw)
             manifest_path.write_text(json.dumps({"schema_version": "pages-atlas-manifest.v1",
                 "atlas_graph_digest": living_library.digest(raw), "truth_release_digest": verified["release_digest"]}))
-            # Only substitute the pinned Git read; parse, build, archive, render and reconcile are real.
-            with patch.object(living_library, "git", side_effect=[tree, source, b""]) as git:
+            # Only substitute the listing and marker search. The batch reads the actual Git blob.
+            with patch.object(living_library, "git", side_effect=[tree, b""]) as git:
                 receipts = reconcile_releases.ingest_release(bundle, graph_path, manifest_path, output,
                     source_repo=root, expected_digest=verified["release_digest"], now="2026-09-11T03:00:00Z")
-            self.assertEqual(git.call_args_list[1].args[2],
-                             value["source_snapshot"]["source_commit"] + ":Problems/" + OEIS_FILE.name)
+            self.assertEqual(git.call_args_list[0].args,
+                             (root, "ls-tree", "-rz", value["source_snapshot"]["source_commit"]))
             history, recorded = reconcile_releases.read_state(output)
             self.assertEqual(recorded, receipts)
             reconcile_releases.validate_receipt_history(history, receipts)

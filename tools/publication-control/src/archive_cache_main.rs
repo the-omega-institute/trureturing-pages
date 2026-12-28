@@ -3,9 +3,17 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
+mod source_blobs;
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("read-source-blobs") if args.len() == 3 => {
+            let ids: Vec<String> = serde_json::from_reader(std::io::stdin().lock())
+                .map_err(|e| e.to_string())?;
+            source_blobs::read(Path::new(&args[2]), &ids, std::io::BufWriter::new(std::io::stdout().lock()))
+                .map_err(|e| e.to_string())?;
+        }
         Some("verify-cached-snapshots") if args.len() == 3 => {
             let mut raw = Vec::new();
             std::io::stdin().take(512 * 1024 * 1024 + 1).read_to_end(&mut raw)
