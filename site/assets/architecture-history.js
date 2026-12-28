@@ -1,7 +1,7 @@
 import { archivedNodeURL } from './library-routes.mjs';
 import { SUBJECTS } from './mathematical-subjects.mjs';
 import { t } from './i18n.mjs';
-import { growthHistory } from './evolution-growth.mjs';
+import { growthHistory } from './evolution-growth.mjs?v=history-v2';
 import { mountGrowth } from './evolution-growth-view.mjs';
 import { mountReleaseChanges } from './evolution-changes.mjs';
 import { annotateScene, readableName, groupContext, releaseInsights } from "./evolution-labels.mjs";
@@ -10,7 +10,7 @@ import {
   loadHistory,
   snapshotFromGraph,
   sha256,
-} from "./architecture-core.mjs?v=archive-storage-v1";
+} from "./architecture-core.mjs?v=history-v2";
 import {
   metricFacts,
   domainDistribution,

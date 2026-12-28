@@ -159,6 +159,64 @@ export function snapshotFromGraph(graph, graphDigest) {
   };
 }
 
+// Recompute archived dependencies with a single queue of node positions.
+// The history viewer never needs all modules' descendant sets at once.
+function checkDependencies(nodes, edges, positions) {
+  if (!Array.isArray(edges))
+    throw new Error("Invalid archived dependencies.");
+  const children = Array.from({ length: nodes.length }, () => []);
+  const depths = new Float64Array(nodes.length);
+  for (const edge of edges) {
+    if (!Array.isArray(edge) || edge.length !== 2)
+      throw new Error("Invalid archived dependency endpoint.");
+    const source = positions.get(edge[0]), target = positions.get(edge[1]);
+    if (source === undefined || target === undefined || source === target)
+      throw new Error("Invalid archived dependency endpoint.");
+    children[source].push(target);
+    // Each root must have depth zero and every other depth must be one
+    // plus the greatest parent depth. This also rules out directed cycles.
+    depths[target] = Math.max(depths[target], nodes[source].depth + 1);
+  }
+  if (nodes.some((node, i) => node.depth !== depths[i] || node.direct !== children[i].length))
+    throw new Error("Archived dependencies disagree with metrics.");
+  const domains = new Map();
+  const group = nodes.map(node => {
+    const name = node.domain || "Unclassified";
+    if (!domains.has(name)) domains.set(name, domains.size);
+    return domains.get(name);
+  });
+  const seen = new Uint32Array(nodes.length);
+  const covered = new Uint32Array(domains.size);
+  const queue = new Uint32Array(nodes.length);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i], mark = i + 1;
+    let reach = 0, coverage = 0;
+    for (const child of children[i]) {
+      if (seen[child] === mark)
+        throw new Error("Invalid archived dependency endpoint.");
+      seen[child] = mark;
+      queue[reach++] = child;
+    }
+    for (let cursor = 0; cursor < reach; cursor++) {
+      const next = queue[cursor], domain = group[next];
+      if (covered[domain] !== mark) {
+        covered[domain] = mark;
+        coverage++;
+      }
+      for (const child of children[next]) {
+        if (seen[child] === mark) continue;
+        seen[child] = mark;
+        queue[reach++] = child;
+      }
+    }
+    if (node.reach !== reach || node.coverage !== coverage ||
+        (node.out_degree !== undefined && node.out_degree !== node.direct) ||
+        (node.descendant_count !== undefined && node.descendant_count !== reach) ||
+        (node.true_depth !== undefined && node.true_depth !== node.depth))
+      throw new Error("Archived dependencies disagree with metrics.");
+  }
+}
+
 export function validateSnapshot(snapshot) {
   if (
     snapshot.schema_version !== SNAPSHOT_SCHEMA ||
@@ -169,7 +227,7 @@ export function validateSnapshot(snapshot) {
     !Array.isArray(snapshot.nodes)
   )
     throw new Error("Invalid architecture snapshot.");
-  const ids = new Set();
+  const ids = new Map();
   for (const node of snapshot.nodes) {
     if (
       typeof node.id !== "string" ||
@@ -179,7 +237,7 @@ export function validateSnapshot(snapshot) {
       typeof node.domain !== "string"
     )
       throw new Error("Invalid architecture node identity.");
-    ids.add(node.id);
+    ids.set(node.id, ids.size);
     for (const key of ["direct", "reach", "coverage", "depth"])
       if (!Number.isSafeInteger(node[key]) || node[key] < 0)
         throw new Error("Invalid architecture metric.");
@@ -211,35 +269,8 @@ export function validateSnapshot(snapshot) {
     snapshot.domain_count !== new Set(snapshot.nodes.map((n) => n.domain)).size
   )
     throw new Error("Inconsistent domain count.");
-  if (snapshot.dependency_edges !== undefined) {
-    if (!Array.isArray(snapshot.dependency_edges))
-      throw new Error("Invalid archived dependencies.");
-    const pairs = new Set();
-    for (const edge of snapshot.dependency_edges) {
-      if (
-        !Array.isArray(edge) ||
-        edge.length !== 2 ||
-        !ids.has(edge[0]) ||
-        !ids.has(edge[1]) ||
-        edge[0] === edge[1] ||
-        pairs.has(JSON.stringify(edge))
-      )
-        throw new Error("Invalid archived dependency endpoint.");
-      pairs.add(JSON.stringify(edge));
-    }
-    const checked = analyzeArchitecture({
-      nodes: snapshot.nodes.map((n) => ({ ...n, kind: "truth" })),
-      edges: snapshot.dependency_edges.map(([source, target]) => ({
-        source,
-        target,
-        layer: "truth-dependency",
-      })),
-    });
-    for (const node of snapshot.nodes)
-      for (const key of ["direct", "reach", "coverage", "depth"])
-        if (checked.metrics.get(node.id)[key] !== node[key])
-          throw new Error("Archived dependencies disagree with metrics.");
-  }
+  if (snapshot.dependency_edges !== undefined)
+    checkDependencies(snapshot.nodes, snapshot.dependency_edges, ids);
   return snapshot;
 }
 
@@ -318,20 +349,53 @@ export function trajectory(snapshots, id) {
   });
 }
 
-export async function sha256(text) {
+export async function sha256(input) {
   return (
     "sha256:" +
     [
       ...new Uint8Array(
         await globalThis.crypto.subtle.digest(
           "SHA-256",
-          new TextEncoder().encode(text),
+          typeof input === "string" ? new TextEncoder().encode(input) : input,
         ),
       ),
     ]
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("")
   );
+}
+
+// The full history repeats millions of immutable labels, distributions and
+// import pairs. Share only equal values within a single verified history.
+// Release-specific counters (including the normalized share) stay separate.
+function historyPool() {
+  const labels = new Map(), distributions = new Map(), imports = new Map();
+  function reuse(table, key, value) {
+    if (!table.has(key)) {
+      // A consumer cannot edit another observation through a shared pair.
+      if (Array.isArray(value)) {
+        for (const pair of value) if (Array.isArray(pair)) Object.freeze(pair);
+        Object.freeze(value);
+      }
+      table.set(key, value);
+    }
+    return table.get(key);
+  }
+  return snapshot => {
+    for (const node of snapshot.nodes) {
+      node.id = reuse(labels, node.id, node.id);
+      node.title = reuse(labels, node.title, node.title);
+      node.domain = reuse(labels, node.domain, node.domain);
+      node.domains = reuse(distributions, JSON.stringify(node.domains), node.domains);
+    }
+    const edges = snapshot.dependency_edges;
+    if (!edges) return;
+    for (let i = 0; i < edges.length; i++) {
+      const [from, to] = edges[i];
+      if (!imports.has(from)) imports.set(from, new Map());
+      edges[i] = reuse(imports.get(from), to, edges[i]);
+    }
+  };
 }
 
 export async function loadHistory(base, currentRelease, currentGraphDigest, { limit = null, compare = null } = {}) {
@@ -359,6 +423,7 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
   }
   const snapshots = new Array(entries.length);
   const controller = new AbortController();
+  const share = entries.length > 2 ? historyPool() : null;
   let next = 0;
   let failure;
   // Keep eight reads occupied without waiting for the slowest item in a batch.
@@ -370,15 +435,17 @@ export async function loadHistory(base, currentRelease, currentGraphDigest, { li
       try {
         const file = await archiveFetch(base, entry.path, { signal: controller.signal });
         if (!file.ok) throw new Error(`Architecture snapshot HTTP ${file.status}`);
-        const text = await file.text();
-        if ((await sha256(text)) !== entry.digest)
+        const bytes = await file.arrayBuffer();
+        if ((await sha256(bytes)) !== entry.digest)
           throw new Error("Architecture snapshot digest mismatch.");
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         const snapshot = validateSnapshot(JSON.parse(text));
         if (
           snapshot.truth_release_digest !== entry.truth_release_digest ||
           snapshot.atlas_graph_digest !== entry.atlas_graph_digest
         )
           throw new Error("Architecture snapshot release mismatch.");
+        share?.(snapshot);
         snapshots[position] = snapshot;
       } catch (error) {
         if (!failure) {

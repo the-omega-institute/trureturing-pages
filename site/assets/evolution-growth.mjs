@@ -5,11 +5,11 @@ import {SUBJECTS, subjectFor} from './mathematical-subjects.mjs';
 // Each cohort is created once, at its first archived appearance. Topic placement
 // is a display aid; every connecting edge retains actual module import pairs.
 export function growthHistory(snapshots) {
-  const cohorts=[], edges=[], membership=new Map(), tracks=new Map(), links=new Map();
+  const cohorts=[], edges=[], tracks=new Map(), links=new Map();
   let known=new Map(), prior=null, segment=0;
   snapshots.forEach((snapshot,observation)=>{
     const boundary=prior && comparisonKey(prior)!==comparisonKey(snapshot);
-    if(boundary){segment++;known=new Map();}
+    if(boundary){segment++;known=new Map();links.clear();}
     const current=new Set(snapshot.nodes.map(n=>n.id));
     const batches=new Map();
     for(const node of [...snapshot.nodes].sort((a,b)=>a.id.localeCompare(b.id))) {
@@ -28,25 +28,37 @@ export function growthHistory(snapshots) {
       const cohort=known.get(node.id);
       if(!cohort.presence.has(observation))cohort.presence.set(observation,new Set());
       cohort.presence.get(observation).add(node.id);
-      membership.set(`${observation}\0${node.id}`,cohort.id);
     }
     // The same identity can reappear; it keeps its first coordinate but its
     // lifeline has a gap. No relationship is inferred across missing archives.
     if(Array.isArray(snapshot.dependency_edges))for(const [a,b] of snapshot.dependency_edges) {
       if(!current.has(a)||!current.has(b))continue;
       const source=known.get(a),target=known.get(b);
-      const key=JSON.stringify([segment,a,b]);
-      if(!links.has(key)) {
+      if(!links.has(a))links.set(a,new Map());
+      const imports=links.get(a);
+      if(!imports.has(b)) {
         const edge={source:source.id,target:target.id,pair:[a,b],first:observation,segment,
           baseline:observation===0||!!boundary||!Array.isArray(prior?.dependency_edges),observations:[]};
-        links.set(key,edge);edges.push(edge);
+        imports.set(b,edge);edges.push(edge);
       }
-      links.get(key).observations.push(observation);
+      imports.get(b).observations.push(observation);
     }
     prior=snapshot;
   });
   const lanes=[...tracks.values()].sort((a,b)=>b.added-a.added||b.total-a.total||a.domain.localeCompare(b.domain));
-  return {cohorts,edges,membership,lanes,total:snapshots.length,
+  // The reader uses cohort presence directly. Build the reverse lookup only
+  // for callers that request it, avoiding a second key for every module/date.
+  let membership;
+  return {cohorts,edges,lanes,total:snapshots.length,
+    get membership() {
+      if(!membership) {
+        membership=new Map();
+        for(const cohort of cohorts)
+          for(const [observation,ids] of cohort.presence)
+            for(const id of ids)membership.set(`${observation}\0${id}`,cohort.id);
+      }
+      return membership;
+    },
     boundaries:snapshots.map((s,i)=>i&&comparisonKey(s)!==comparisonKey(snapshots[i-1])?i:null).filter(i=>i!==null)};
 }
 
