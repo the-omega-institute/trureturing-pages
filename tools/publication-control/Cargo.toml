@@ -31,6 +31,10 @@ name = "pages-atlas-evidence"
 path = "src/atlas_evidence_main.rs"
 
 [[bin]]
+name = "pages-atlas-layout"
+path = "src/atlas_layout_main.rs"
+
+[[bin]]
 name = "pages-deploy"
 path = "src/deploy_main.rs"
 

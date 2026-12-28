@@ -19,9 +19,10 @@ import {
 
 import { startupView, validateView, validateDetails, DETAIL_SCHEMA, detailShard } from "../../site/assets/atlas-startup-view.mjs";
 import { analyzeArchitecture, mathematicalArchitecture } from "../../site/assets/architecture-core.mjs";
-import { theoryModel } from "../../site/assets/atlas-theory-core.mjs";
+import { theoryModel, theoryLayout, documentPositions } from "../../site/assets/atlas-theory-core.mjs";
 import { readFlowLayout } from "../../site/assets/atlas-flow-layout.mjs";
-import { omegaOnlyAxiomFree, strictOmegaMeasurement } from "../../site/assets/atlas-admission.mjs";
+import { buildFlowPreview } from "../../tools/build_atlas_flow_preview.mjs";
+import { admissionFromEvidence, applyAdmission, omegaOnlyAxiomFree, strictOmegaMeasurement } from "../../site/assets/atlas-admission.mjs";
 
 const hash = (text) =>
   "sha256:" + createHash("sha256").update(text).digest("hex");
@@ -108,6 +109,17 @@ test("published startup preserves exact graph bytes and layout, validates all no
   const model = createPublicModel(admittedGraph);
   const theory = theoryModel(model, mathematicalArchitecture(model));
   const flowPreview = JSON.parse(await readFile(flowPath));
+  // The original serial builder used the full graph with all declarations.
+  // Both worker results must reproduce its exact property order and numbers.
+  const full = applyAdmission(graph, manifest, admissionFromEvidence(graph, manifest, evidence), evidence);
+  const fullModel = createPublicModel(full);
+  const architecture = mathematicalArchitecture(fullModel);
+  const fullTheory = theoryModel(fullModel, architecture);
+  assert.equal(JSON.stringify(layout.positions), JSON.stringify(computeLayout(fullModel)));
+  assert.equal(JSON.stringify(layout.dependency_positions),
+    JSON.stringify(documentPositions(fullModel, theoryLayout(fullTheory, architecture))));
+  assert.equal(JSON.stringify(flowPreview),
+    JSON.stringify(buildFlowPreview(fullTheory, architecture, manifest.atlas_graph_digest)));
   const flowPositions = readFlowLayout(flowPreview, theory, manifest.atlas_graph_digest);
   assert.deepEqual(Object.keys(flowPositions).sort(), ["A", "B"], "The published flow cache covers exactly the admitted Lean modules");
   assert.ok(flowPositions.A.y > flowPositions.B.y, "The current release replaces stale coordinates with a valid directed layout");

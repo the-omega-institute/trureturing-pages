@@ -1,5 +1,5 @@
 import { open, readFile, writeFile, mkdir } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -7,7 +7,6 @@ import { resolve, join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createPublicModel,
-  computeLayout,
   verifyGraph,
 } from "../site/assets/atlas-public-core.mjs";
 import {
@@ -17,11 +16,10 @@ import {
   validateLayout,
   compactLayout, expandLayout,
 } from "../site/assets/atlas-startup.mjs";
-import { analyzeArchitecture, mathematicalArchitecture } from "../site/assets/architecture-core.mjs";
+import { analyzeArchitecture } from "../site/assets/architecture-core.mjs";
 import { admissionFromEvidence, applyAdmission } from "../site/assets/atlas-admission.mjs";
-import { theoryModel, theoryLayout, documentPositions } from "../site/assets/atlas-theory-core.mjs";
-import { startupView, validateView, DETAIL_SCHEMA, DETAIL_SHARDS, detailShard } from "../site/assets/atlas-startup-view.mjs";
-import { buildFlowPreview } from "./build_atlas_flow_preview.mjs";
+import { startupView, DETAIL_SCHEMA, DETAIL_SHARDS, detailShard } from "../site/assets/atlas-startup-view.mjs";
+import { readFlowLayout } from "../site/assets/atlas-flow-layout.mjs";
 
 const digest = (raw) =>
   "sha256:" + createHash("sha256").update(raw).digest("hex");
@@ -68,18 +66,23 @@ export async function buildStartup(graphPath, manifestPath, output) {
   const evidence = await readEvidence(join(dirname(graphPath), "atlas-lean-evidence.v1.json"));
   const admission = admissionFromEvidence(sourceGraph, manifest, evidence);
   const graph = applyAdmission(sourceGraph, manifest, admission, evidence);
-  const model = createPublicModel(graph), architecture = mathematicalArchitecture(model);
-  const theory = theoryModel(model, architecture);
+  const view = startupView(graph, manifest);
+  const [positions, { dependency_positions, flowPreview }] = JSON.parse(execFileSync(
+    "cargo", ["run", "--quiet", "--locked", "--manifest-path", "publication-control/Cargo.toml",
+      "--bin", "pages-atlas-layout", "--", process.execPath],
+    { cwd: new URL(".", import.meta.url), input: JSON.stringify({view, manifest}),
+      maxBuffer: 128 * 1024 * 1024, encoding: "utf8" },
+  ));
   const layout = {
     schema_version: LAYOUT_SCHEMA,
     layout_profile: LAYOUT_PROFILE,
     atlas_graph_digest: manifest.atlas_graph_digest,
     truth_release_digest: manifest.truth_release_digest,
-    positions: computeLayout(model),
-    dependency_positions: documentPositions(model, theoryLayout(theory, architecture)),
+    positions,
+    dependency_positions,
   };
   validateLayout(layout, graph, manifest);
-  const flowPreview = buildFlowPreview(theory, architecture, manifest.atlas_graph_digest);
+  readFlowLayout(flowPreview, createPublicModel(graph), manifest.atlas_graph_digest);
   await mkdir(join(output, "assets"), { recursive: true });
   await writeFile(join(output, "assets/atlas-flow-preview.v1.json"), JSON.stringify(flowPreview) + "\n");
   await mkdir(join(output, "data/atlas-startup"), { recursive: true });
@@ -99,8 +102,6 @@ export async function buildStartup(graphPath, manifestPath, output) {
     layout: await artifact(JSON.stringify(layout)),
     admission: await artifact(JSON.stringify(admission)),
   };
-  const view = startupView(graph, manifest);
-  validateView(view, manifest);
   const fastLayout = compactLayout(layout, graph, digest(JSON.stringify(graph.nodes.map(n => n.id))));
   validateLayout(await expandLayout(fastLayout, graph), graph, manifest);
   const shards = Array.from({ length: DETAIL_SHARDS }, () => []);
