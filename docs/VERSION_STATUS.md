@@ -58,10 +58,19 @@ When the observation directory has no local history or receipts, the planner
 and the deployment check share one served pair. During a Pages rollout a new
 receipt can appear before its history entry. For the production site only,
 `pages-observation-read --recover-served-pair` handles one extra deployed
-receipt after an exact matching prefix. It re-reads both public files up to
-three times, waiting five and then ten seconds between transient failures.
-Each request has a 15-second timeout and a 4 MiB response limit. These reads
-use fixed HTTPS paths without GitHub credentials or redirects.
+receipt after an exact matching prefix. It re-reads the public history and
+receipt ledger up to three times, waiting five and then ten seconds between
+transient failures. Each request has a 15-second timeout and a 4 MiB response
+limit. All reads stay on the public HTTPS origin without credentials or redirects.
+
+On December 29 the same old history sometimes survived all three reads even
+with distinct query strings. If the history still equals the observed old
+document, the reader also checks `data/library-history/<key>.json` before
+re-reading the ledger. Pages staging copies the public history there verbatim.
+The key is the lowercase SHA-256 hex digest of the complete receipt ledger
+serialized as compact, key-sorted JSON by Rust. A changed ledger gets a new
+path. A missing copy leaves the normal retry in place. A missing canonical
+index or a conflicting copy fails the observation.
 
 The full original receipt ledger must remain unchanged. The returned history
 must retain every prior entry and append exactly the release and snapshot

@@ -2,7 +2,7 @@
 use crate::{
     archive_cache,
     deployment::REPOSITORY,
-    observation_read::{ReadError, attempts},
+    observation_read::{self, HISTORY, HISTORY_DIR, RECEIPTS, ReadError, attempts},
     public_inputs,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -429,6 +429,7 @@ fn walk(root: &Path) -> Result<Vec<(String, u64)>, String> {
 struct SiteBudget {
     content_bytes: u64,
     adapter_bytes: u64,
+    history_copy_bytes: u64,
 }
 
 impl SiteBudget {
@@ -437,6 +438,7 @@ impl SiteBudget {
     fn upper_bound(&self) -> u64 {
         self.content_bytes
             .saturating_add(self.adapter_bytes)
+            .saturating_add(self.history_copy_bytes)
             .saturating_add(MAP_CAP + public_inputs::MAP_CAP)
     }
 }
@@ -445,6 +447,14 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, SiteB
     let mut objects = BTreeMap::new();
     let mut budget = SiteBudget::default();
     let inventory = walk(site)?;
+    // The public copy exists only in the final artifact. A generated cache
+    // must never supply it, and the preflight must charge its full size.
+    if inventory
+        .iter()
+        .any(|(path, _)| path.starts_with(HISTORY_DIR))
+    {
+        return Err("receipt-specific history path is reserved for Pages staging".into());
+    }
     let mut public_files = vec![];
     let mut directories = BTreeMap::<String, u64>::new();
     let mut routes = BTreeSet::new();
@@ -487,6 +497,15 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, SiteB
                 "largest_public_directories":directories.into_iter().take(12).collect::<Vec<_>>()})
         ));
     }
+    // Never displace site content for a diagnostic read. The observer
+    // handles a missing copy exactly as it handles a pre-upgrade deployment.
+    let size = |name: &str| inventory.iter().find(|(p, _)| p == name).map(|(_, n)| *n);
+    if let (Some(history), Some(receipts)) = (size(HISTORY), size(RECEIPTS))
+        && history.max(receipts) <= observation_read::CAP
+        && history <= PUBLIC_CAP - budget.upper_bound()
+    {
+        budget.history_copy_bytes = history;
+    }
     for (path, bytes) in inventory {
         if archive_cache::coordinate(&path).is_ok() {
             if bytes > OBJECT_CAP {
@@ -517,7 +536,8 @@ pub fn plan(site: &Path) -> Result<Value, String> {
     let (objects, budget) = objects(site, false)?;
     Ok(
         json!({"archive_objects":objects.len(),"archive_bytes":objects.values().map(|v|v.bytes).sum::<u64>(),
-        "public_bytes":budget.content_bytes,"public_upper_bound_bytes":budget.upper_bound(),"public_limit_bytes":PUBLIC_CAP}),
+        "public_bytes":budget.content_bytes,"history_copy_bytes":budget.history_copy_bytes,
+        "public_upper_bound_bytes":budget.upper_bound(),"public_limit_bytes":PUBLIC_CAP}),
     )
 }
 
@@ -913,7 +933,7 @@ pub fn publish(site: &Path) -> Result<Value, String> {
     Ok(
         json!({"uploaded_objects":uploaded,"reused_objects":local.len()-uploaded,
         "archive_commit":state.head,"public_bytes":budget.content_bytes,"public_limit_bytes":PUBLIC_CAP,
-        "public_upper_bound_bytes":budget.upper_bound(),
+        "history_copy_bytes":budget.history_copy_bytes,"public_upper_bound_bytes":budget.upper_bound(),
         "compressed_inputs_created":compressed,"public_input_paths":inputs.objects.len()}),
     )
 }
@@ -941,7 +961,7 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
     if absolute.starts_with(site.canonicalize().map_err(|e| e.to_string())?) {
         return Err("public staging must be outside generated site".into());
     }
-    let (objects, _) = objects(site, true)?;
+    let (objects, budget) = objects(site, true)?;
     let locations = decode_locations(&fs::read(site.join(MAP_PATH)).map_err(|e| e.to_string())?)?;
     let inputs = public_inputs::Inputs::decode(
         &fs::read(site.join(public_inputs::MAP_PATH)).map_err(|e| e.to_string())?,
@@ -1010,11 +1030,26 @@ pub fn stage(site: &Path, output: &Path) -> Result<Value, String> {
         }
         count += 1;
     }
+    if budget.history_copy_bytes > 0 {
+        // Copy the exact staged public bytes. Do not add this path to the
+        // generated cache or the persistent archive on every publication.
+        let raw = fs::read(output.join(RECEIPTS)).map_err(|e| e.to_string())?;
+        let ledger = crate::release_inventory::parse_json(&raw).map_err(|e| e.to_string())?;
+        let target = output.join(observation_read::history_path(&ledger)?);
+        fs::create_dir(output.join(HISTORY_DIR)).map_err(|e| e.to_string())?;
+        let copied = fs::copy(output.join(HISTORY), target).map_err(|e| e.to_string())?;
+        if copied != budget.history_copy_bytes {
+            return Err("public Library history changed during staging".into());
+        }
+        bytes += copied;
+        count += 1;
+    }
     if bytes > PUBLIC_CAP {
         return Err("staged public site exceeds official 1 GB limit".into());
     }
     Ok(
-        json!({"public_files":count,"public_bytes":bytes,"external_archive_objects":objects.len(),"public_limit_bytes":PUBLIC_CAP}),
+        json!({"public_files":count,"public_bytes":bytes,"history_copy_bytes":budget.history_copy_bytes,
+        "external_archive_objects":objects.len(),"public_limit_bytes":PUBLIC_CAP}),
     )
 }
 
@@ -1718,6 +1753,67 @@ mod tests {
             "a mismatched original must never be omitted"
         );
     }
+    #[test]
+    fn public_history_copy_is_staged_once_and_charged_only_when_it_fits() {
+        let temp = Temporary::new();
+        let site = temp.0.join("site");
+        fs::create_dir_all(site.join("assets")).unwrap();
+        fs::create_dir_all(site.join("data")).unwrap();
+        for name in ["public-input-fetch.js", "public-input-fetch.mjs"] {
+            fs::write(site.join("assets").join(name), b"adapter").unwrap();
+        }
+        fs::write(site.join(MAP_PATH), Locations::empty().encode().unwrap()).unwrap();
+        fs::write(
+            site.join(public_inputs::MAP_PATH),
+            public_inputs::Inputs::empty().encode().unwrap(),
+        )
+        .unwrap();
+        let ledger = json!({"schema_version":"pages-ingestion-receipts.v1",
+            "entries":[{"release_digest":"a","library_entry_digest":"x","deployed":true}]});
+        let history =
+            br#"{"schema_version":"pages-library-history.v1","current_truth_release_digest":"a",
+            "entries":[{"truth_release_digest":"a","digest":"x"}]}"#;
+        fs::write(
+            site.join(RECEIPTS),
+            serde_json::to_vec_pretty(&ledger).unwrap(),
+        )
+        .unwrap();
+        fs::write(site.join(HISTORY), history).unwrap();
+        let alias = observation_read::history_path(&ledger).unwrap();
+        let before = plan(&site).unwrap();
+        let copy_bytes = history.len() as u64;
+        assert_eq!(before["history_copy_bytes"], copy_bytes);
+        let public = temp.0.join("public");
+        let staged = stage(&site, &public).unwrap();
+        assert_eq!(staged["history_copy_bytes"], copy_bytes);
+        assert_eq!(fs::read(public.join(&alias)).unwrap(), history);
+        assert_eq!(fs::read(public.join(HISTORY)).unwrap(), history);
+        assert!(!site.join(HISTORY_DIR).exists());
+        assert_eq!(plan(&site).unwrap(), before);
+        let files = walk(&public).unwrap();
+        assert_eq!(staged["public_files"], files.len());
+        assert_eq!(
+            staged["public_bytes"],
+            files.iter().map(|(_, n)| n).sum::<u64>()
+        );
+        let filler = fs::File::create(site.join("content.bin")).unwrap();
+        let remaining = PUBLIC_CAP - before["public_upper_bound_bytes"].as_u64().unwrap();
+        filler.set_len(remaining).unwrap();
+        assert_eq!(plan(&site).unwrap()["public_upper_bound_bytes"], PUBLIC_CAP);
+        filler.set_len(remaining + 1).unwrap();
+        assert_eq!(plan(&site).unwrap()["history_copy_bytes"], 0);
+        let full = temp.0.join("full");
+        stage(&site, &full).unwrap();
+        assert!(!full.join(&alias).exists());
+        assert_eq!(fs::read(full.join(HISTORY)).unwrap(), history);
+        filler.set_len(remaining + copy_bytes + 1).unwrap();
+        assert!(plan(&site).unwrap_err().contains("exceeds 1 GB"));
+        filler.set_len(0).unwrap();
+        fs::create_dir(site.join(HISTORY_DIR)).unwrap();
+        fs::write(site.join(&alias), b"stale").unwrap();
+        assert!(plan(&site).unwrap_err().contains("reserved"));
+    }
+
     #[test]
     fn staging_counts_published_maps_once_at_production_size() {
         // The Dec 28 deployment passed publication but failed staging when the

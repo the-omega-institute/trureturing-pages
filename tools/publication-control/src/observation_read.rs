@@ -3,7 +3,7 @@ use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use std::{io::Read, time::Duration};
 
-const CAP: u64 = 4 * 1024 * 1024;
+pub(crate) const CAP: u64 = 4 * 1024 * 1024;
 pub const REFERENCE: &str = "git/ref/heads/pages-sync-status";
 pub const CONTENT: &str = "contents/data/version-status.v1.json?ref=pages-sync-status";
 
@@ -100,8 +100,17 @@ pub fn fetch(repository: &str, path: &str, token: &str) -> Result<Value, String>
     )
 }
 
-const HISTORY: &str = "data/library-history.v1.json";
-const RECEIPTS: &str = "data/ingestion-receipts.v1.json";
+pub(crate) const HISTORY: &str = "data/library-history.v1.json";
+pub(crate) const RECEIPTS: &str = "data/ingestion-receipts.v1.json";
+pub(crate) const HISTORY_DIR: &str = "data/library-history/";
+
+// Use the same compact, key-sorted JSON for staging and observation. Only the
+// resulting hex digest enters the URL. The name is a cache key, never evidence.
+pub(crate) fn history_path(receipts: &Value) -> Result<String, String> {
+    let encoded = serde_json::to_vec(receipts).map_err(|e| e.to_string())?;
+    let digest = crate::public_inputs::digest(&encoded);
+    Ok(format!("{HISTORY_DIR}{}.json", &digest[7..]))
+}
 
 fn matches_receipt(entry: &Value, receipt: &Value) -> bool {
     receipt["deployed"] == true
@@ -115,7 +124,7 @@ fn matches_receipt(entry: &Value, receipt: &Value) -> bool {
 // after a serialized publication. Never replace a conflict with an older pair.
 fn recover_pair(
     observed: &Value,
-    mut read: impl FnMut(&str) -> Result<Value, ReadError>,
+    mut read: impl FnMut(&str) -> Result<Option<Value>, ReadError>,
     pause: impl FnMut(Duration),
 ) -> Result<Value, String> {
     let history = &observed["history"];
@@ -137,10 +146,29 @@ fn recover_pair(
     {
         return Err("receipt mismatch is not a single pending history append".into());
     }
+    let alias = history_path(receipts)?;
+    let missing = || ReadError::Permanent("missing public index".into());
     attempts(
         || {
-            let next = read(HISTORY)?;
-            let ledger = read(RECEIPTS)?;
+            let mut next = read(HISTORY)?.ok_or_else(missing)?;
+            // Query parameters can still hit the previous Pages origin cache.
+            // Only the exact old history permits a lookup on the new path.
+            // An older deployment may have no alias yet. In that case keep
+            // the original retries, including the check for a changed ledger.
+            let bound = if next == *history {
+                read(&alias)?
+            } else {
+                None
+            };
+            let ledger = read(RECEIPTS)?.ok_or_else(missing)?;
+            if let Some(copy) = bound {
+                if copy["current_truth_release_digest"] != extra["release_digest"] {
+                    return Err(ReadError::Permanent(
+                        "wrong receipt-specific history tip".into(),
+                    ));
+                }
+                next = copy;
+            }
             let entries = next["entries"]
                 .as_array()
                 .ok_or_else(|| ReadError::Permanent("missing served history".into()))?;
@@ -193,16 +221,14 @@ pub fn recover_served_pair(input: impl Read) -> Result<Value, String> {
     recover_pair(
         &observed,
         |path| {
-            // Fixed public paths only. Never attach GitHub credentials.
+            // Only fixed public paths and the locally derived history path.
+            // Never attach GitHub credentials.
             let request = client
                 .get(format!("https://www.trureturing.org/{path}"))
                 .query(&[("reconcile", chrono::Utc::now().timestamp_nanos_opt())])
                 .header("Cache-Control", "no-cache");
             let mut response = read_once(request)?;
-            if response["status"] != 200 {
-                return Err(ReadError::Permanent("missing public index".into()));
-            }
-            Ok(response["value"].take())
+            Ok((response["status"] == 200).then(|| response["value"].take()))
         },
         // Give public indexes more time to converge than a GitHub API retry.
         |delay| std::thread::sleep(delay * 5),
@@ -231,6 +257,102 @@ mod tests {
     }
 
     #[test]
+    fn a_persistently_cached_history_can_be_confirmed_by_the_receipt_specific_public_path() {
+        let (initial, complete) = mismatched_pair();
+        let mut reads = Vec::new();
+        let result = recover_pair(
+            &initial,
+            |path| {
+                reads.push(path.to_owned());
+                Ok(Some(match path {
+                    HISTORY => initial["history"].clone(),
+                    RECEIPTS => initial["receipts"].clone(),
+                    _ => complete["history"].clone(),
+                }))
+            },
+            |_| {},
+        );
+        assert_eq!(result.unwrap(), complete);
+        let alias = history_path(&initial["receipts"]).unwrap();
+        assert_eq!(reads, [HISTORY, &alias, RECEIPTS]);
+    }
+
+    #[test]
+    fn receipt_path_depends_on_the_ledger_and_never_interpolates_input_text() {
+        let ledger = json!({"entries":[{"note":"../?x","deployed":true}],"schema_version":"v1"});
+        let reordered: Value = serde_json::from_str(
+            r#"{ "schema_version": "v1", "entries":[{"deployed":true,"note":"../?x"}]}"#,
+        )
+        .unwrap();
+        let path = history_path(&ledger).unwrap();
+        assert_eq!(path, history_path(&reordered).unwrap());
+        let key = path
+            .strip_prefix(HISTORY_DIR)
+            .unwrap()
+            .strip_suffix(".json")
+            .unwrap();
+        assert_eq!(key.len(), 64);
+        assert!(
+            key.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        let mut changed = ledger;
+        changed["entries"][0]["deployed"] = json!(false);
+        assert_ne!(path, history_path(&changed).unwrap());
+    }
+
+    #[test]
+    fn receipt_specific_copy_requires_an_exact_append_and_an_unchanged_public_ledger() {
+        let (initial, complete) = mismatched_pair();
+        for (pointer, value) in [
+            ("/history/entries/0/digest", json!("changed")),
+            ("/history/entries/1/truth_release_digest", json!("wrong")),
+            ("/history/entries/1/digest", json!("rebound")),
+            ("/history/current_truth_release_digest", json!("a")),
+            ("/history/schema_version", json!("different")),
+            ("/receipts/entries/0/deployed", json!(false)),
+            ("/receipts/entries/1/deployed", json!(false)),
+            ("/receipts/entries/1/library_entry_digest", json!("rebound")),
+        ] {
+            let mut bad = complete.clone();
+            *bad.pointer_mut(pointer).unwrap() = value;
+            let result = recover_pair(
+                &initial,
+                |path| {
+                    Ok(Some(match path {
+                        HISTORY => initial["history"].clone(),
+                        RECEIPTS => bad["receipts"].clone(),
+                        _ => bad["history"].clone(),
+                    }))
+                },
+                |_| panic!("conflict retried"),
+            );
+            assert!(result.is_err(), "{pointer}");
+        }
+    }
+
+    #[test]
+    fn missing_canonical_indexes_do_not_confirm_a_copy() {
+        let (initial, complete) = mismatched_pair();
+        for missing in [HISTORY, RECEIPTS] {
+            let result = recover_pair(
+                &initial,
+                |path| {
+                    Ok(if path == missing {
+                        None
+                    } else if path == HISTORY {
+                        Some(initial["history"].clone())
+                    } else {
+                        Some(complete["history"].clone())
+                    })
+                },
+                |_| panic!("missing canonical index retried"),
+            );
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
     fn pending_receipt_rechecks_both_indexes_and_preserves_the_served_prefix() {
         let (initial, complete) = mismatched_pair();
         let mut reads = vec![];
@@ -240,16 +362,18 @@ mod tests {
             |path| {
                 reads.push(path.to_string());
                 match path {
-                    HISTORY if reads.len() == 1 => Ok(initial["history"].clone()),
-                    HISTORY => Ok(complete["history"].clone()),
-                    RECEIPTS => Ok(complete["receipts"].clone()),
+                    HISTORY if reads.len() == 1 => Ok(Some(initial["history"].clone())),
+                    HISTORY => Ok(Some(complete["history"].clone())),
+                    RECEIPTS => Ok(Some(complete["receipts"].clone())),
+                    _ if path == history_path(&initial["receipts"]).unwrap() => Ok(None),
                     _ => panic!("unexpected public read"),
                 }
             },
             |d| pauses.push(d),
         )
         .unwrap();
-        assert_eq!(reads, [HISTORY, RECEIPTS, HISTORY, RECEIPTS]);
+        let alias = history_path(&initial["receipts"]).unwrap();
+        assert_eq!(reads, [HISTORY, &alias, RECEIPTS, HISTORY, RECEIPTS]);
         assert_eq!(pauses.len(), 1);
         assert_eq!(result, complete);
     }
@@ -262,17 +386,16 @@ mod tests {
             &initial,
             |path| {
                 reads += 1;
-                Ok(initial[if path == HISTORY {
-                    "history"
-                } else {
-                    "receipts"
-                }]
-                .clone())
+                Ok(match path {
+                    HISTORY => Some(initial["history"].clone()),
+                    RECEIPTS => Some(initial["receipts"].clone()),
+                    _ => None,
+                })
             },
             |_| {},
         );
         assert!(result.is_err());
-        assert_eq!(reads, 6);
+        assert_eq!(reads, 9);
         assert!(recover_served_pair(&b"{\"history\":{},\"history\":{}}"[..]).is_err());
         assert!(recover_served_pair(std::io::repeat(0).take(2 * CAP + 1)).is_err());
     }
@@ -314,12 +437,14 @@ mod tests {
             let result = recover_pair(
                 &initial,
                 |path| {
-                    Ok(bad[if path == HISTORY {
-                        "history"
-                    } else {
-                        "receipts"
-                    }]
-                    .clone())
+                    Ok(Some(
+                        bad[if path == HISTORY {
+                            "history"
+                        } else {
+                            "receipts"
+                        }]
+                        .clone(),
+                    ))
                 },
                 |_| panic!("permanent conflict retried"),
             );
