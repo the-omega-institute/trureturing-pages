@@ -419,12 +419,21 @@ checks the public site's byte count before writing remote objects and enforces
 the 1,000,000,000-byte limit before upload.
 
 For planning and publication, `public_bytes` counts the public content before
-the two generated maps and the HTML adapter. `public_upper_bound_bytes` adds
+the two generated maps, the HTML adapter and the optional Library history
+copy. `public_upper_bound_bytes` reserves
 the archive location map's 12 MiB maximum, the public input map's 4 MiB maximum
 and at most one adapter tag per public HTML file at its actual directory depth.
 The publisher replaces both maps, so their presence in a retry or staging input
-does not consume a second reserve. Staging validates both maps and reports the
-actual `public_bytes` written, including both maps and the injected tags.
+does not consume a second reserve.
+
+If both indexes fit the observer's 4 MiB per-file limit and there is room
+after those reserves, the upper bound also includes `history_copy_bytes`.
+Staging writes one copy of the current Library index for
+[public receipt confirmation](VERSION_STATUS.md#evidence-and-fields).
+Only the current publication carries this copy. It stays out of the build
+cache and archive. If it would exceed the budget, this field is zero and
+the observer continues using the canonical indexes. Staging validates both
+maps and reports the actual `public_bytes` written, including all additions.
 
 Content-addressed Library and Architecture objects are appended to the isolated
 `refs/notes/pages-archives` Git reference in this repository. Ordinary development
