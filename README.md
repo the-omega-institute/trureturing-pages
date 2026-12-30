@@ -69,13 +69,17 @@ for readback. Missing notes remain coverage work in Outreach, never invented lin
 
 ## Public page analytics
 
-发布时仅为允许的阅读页面添加 GA4 入口。跳转页、登录回调和上传工具不加载统计脚本。正式站发送无 Cookie 的页面浏览请求，生成页面只上报固定栏目名称。统计存储和广告授权默认拒绝，GPC 或 DNT 开启时跳过。
+GA4 接入代码已准备，当前默认关闭，不加载 Google 代码或发送统计请求。发布时仅为允许的阅读页面添加本地入口。跳转页、登录回调和上传工具不加载统计入口。启用后生成页面只上报固定栏目名称，GPC 或 DNT 开启时跳过。
 
-Staging adds the GA4 entry point to selected readers only. Redirects, sign-in callbacks and the upload site stay excluded. Production sends cookieless page views using fixed section names for generated readers. Analytics storage and advertising consent remain denied. GPC and DNT opt out.
+The GA4 integration is prepared but disabled by default: it loads no Google code and sends no analytics requests. Staging adds a local entry point to selected readers only. Redirects, sign-in callbacks and the upload site stay excluded. When enabled, generated readers report fixed section names. GPC and DNT opt out.
 
-保持数据流的增强型衡量关闭。将 `site/assets/analytics-config.mjs` 中的 `enabled` 设为 `false` 并重新发布，即可停用。
+当前实现始终拒绝统计存储和广告授权。请求发送成功、未产生 GA Cookie，不代表 GA4 报表可用；Google 的行为建模需要足够的授权流量。启用前必须确认统计与同意方案，并以实际报表验收页面浏览及来源。参见 [Google 行为建模条件](https://support.google.com/analytics/answer/11161109?hl=en)。
 
-Keep enhanced measurement off for this stream. To disable the tag, set `enabled` to `false` in `site/assets/analytics-config.mjs` and republish.
+This implementation always denies analytics storage and advertising consent. Successful cookieless requests do not establish usable GA4 reports; Google's behavioral modeling requires sufficient consented traffic. Before enabling, confirm the measurement and consent approach and verify actual page-view and referrer reports. See [Google's modeling eligibility criteria](https://support.google.com/analytics/answer/11161109?hl=en).
+
+保持数据流的增强型衡量关闭。`site/assets/analytics-config.mjs` 中的 `enabled` 控制是否加载统计；修改后需重新发布。
+
+Keep enhanced measurement off for this stream. `enabled` in `site/assets/analytics-config.mjs` controls whether analytics loads; changes require republishing.
 
 ## Truth boundary
 
