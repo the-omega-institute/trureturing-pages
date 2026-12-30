@@ -471,7 +471,7 @@ fn objects(site: &Path, verify: bool) -> Result<(BTreeMap<String, Object>, SiteB
                 .content_bytes
                 .checked_add(*bytes)
                 .ok_or("Pages byte count overflow")?;
-            // inject_html adds at most one tag. Fragments and immutable
+            // Budget all tags added by inject_html. Fragments and immutable
             // result cards may receive none. The final count uses real bytes.
             if path.ends_with(".html") {
                 budget.adapter_bytes = budget

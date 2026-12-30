@@ -67,6 +67,16 @@ public Mathesis paper. Private submissions, reserved DOI drafts and corresponden
 are excluded. The deployed `assets/publication-index.json` exposes the same links
 for readback. Missing notes remain coverage work in Outreach, never invented links.
 
+## Public page analytics
+
+发布时仅为允许的阅读页面添加 GA4 入口。跳转页、登录回调和上传工具不加载统计脚本。正式站发送无 Cookie 的页面浏览请求，生成页面只上报固定栏目名称。统计存储和广告授权默认拒绝，GPC 或 DNT 开启时跳过。
+
+Staging adds the GA4 entry point to selected readers only. Redirects, sign-in callbacks and the upload site stay excluded. Production sends cookieless page views using fixed section names for generated readers. Analytics storage and advertising consent remain denied. GPC and DNT opt out.
+
+保持数据流的增强型衡量关闭。将 `site/assets/analytics-config.mjs` 中的 `enabled` 设为 `false` 并重新发布，即可停用。
+
+Keep enhanced measurement off for this stream. To disable the tag, set `enabled` to `false` in `site/assets/analytics-config.mjs` and republish.
+
 ## Truth boundary
 
 The site only consumes manually approved, frozen truth from trureturing, represented by a `source-snapshot.v1` input. It must not become a second source of truth: prose, node state, conclusions, and provenance stay owned by the frozen upstream snapshot.
