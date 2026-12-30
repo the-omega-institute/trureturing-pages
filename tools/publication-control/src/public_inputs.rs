@@ -360,7 +360,35 @@ fn prepare_bounded(
 }
 pub(crate) fn adapter_tag(path: &str) -> String {
     let prefix = "../".repeat(path.bytes().filter(|c| *c == b'/').count());
-    format!("<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>")
+    let mut tags = format!(
+        "<script src=\"{prefix}assets/public-input-fetch.js?v=public-inputs-v1\"></script>"
+    );
+    // Keep redirects, auth, the upload site and immutable assets free of analytics.
+    let reader = matches!(
+        path,
+        "atlas.html"
+            | "research.html"
+            | "conjectures.html"
+            | "conclusions.html"
+            | "discover.html"
+            | "evolution.html"
+            | "contribute.html"
+            | "library-history.html"
+            | "library-version.html"
+            | "millennium.html"
+            | "open-math.html"
+            | "ranking.html"
+    ) || (path.ends_with("/index.html")
+        && matches!(
+            path.split('/').next(),
+            Some("knowledge" | "research" | "results" | "visualize" | "oeis")
+        ));
+    if reader {
+        tags.push_str(&format!(
+            "<script type=\"module\" async src=\"{prefix}assets/analytics.mjs\"></script>"
+        ));
+    }
+    tags
 }
 pub fn inject_html(raw: &[u8], path: &str) -> Result<Vec<u8>, String> {
     if let Some(key) = path
@@ -537,6 +565,39 @@ mod tests {
         verify_route(&site.0, &path).unwrap();
         assert!(verify_route(&site.0, &path.replace(&"a".repeat(64), &"c".repeat(64))).is_err());
         assert!(frozen("release/not-a-hash/node/example/index.html").is_none());
+    }
+    #[test]
+    fn only_public_readers_receive_one_analytics_entry_point() {
+        let staged =
+            |path| String::from_utf8(inject_html(b"<head></head>", path).unwrap()).unwrap();
+        for path in [
+            "atlas.html",
+            "research.html",
+            "research/example/index.html",
+            "knowledge/node/example/index.html",
+            "visualize/viz/example/index.html",
+            "conjectures.html",
+            "results/example/index.html",
+        ] {
+            let html = staged(path);
+            assert_eq!(html.matches("assets/analytics.mjs").count(), 1, "{path}");
+            assert!(html.contains("assets/public-input-fetch.js"));
+            assert_eq!(html.len(), "<head></head>".len() + adapter_tag(path).len());
+        }
+        for path in [
+            "index.html",
+            "404.html",
+            "review.html",
+            "spaces.html",
+            "atlas-explorer.html",
+            "auth/callback.html",
+            "trureturing-upload/index.html",
+            "trureturing-upload/privacy.html",
+            "assets/fragment.html",
+            "private.html",
+        ] {
+            assert!(!staged(path).contains("analytics"), "{path}");
+        }
     }
     #[test]
     fn immutable_result_cards_and_html_fragments_retain_their_exact_published_bytes() {
