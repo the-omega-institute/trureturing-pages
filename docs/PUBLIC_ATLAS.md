@@ -235,6 +235,17 @@ positions while the other shares a mathematical model between the directed
 layout and flow preview. Both validate the view against the same manifest.
 The builder checks all returned positions and import directions against the
 full admitted graph before writing the startup artifacts.
+
+Declaration evidence is streamed by the Rust `pages-atlas-evidence --spool`
+reader. It writes complete source records to temporary detail shards and sends
+records through the existing declaration validator one at a time. Node retains
+only admission summaries during layout generation, then loads and compresses one
+detail shard at a time. A completion footer is required after the entire source
+document and all shard writes succeed; truncated or duplicate evidence still
+fails the build. Temporary shards are removed on success and failure. This keeps
+the complete receipts and their original detail content addresses without
+retaining the full declaration inventory in the JavaScript heap.
+
 The current profile is `atlas-branched-dag-v5`. A v3 compact startup view carries
 all source node identities, relation tuples and certified topology counters,
 together with bounded admission summaries. It groups the exact source/frozen hash
