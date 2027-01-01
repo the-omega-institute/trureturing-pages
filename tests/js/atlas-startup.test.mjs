@@ -1,11 +1,14 @@
 import { fixtureEvidence, withEvidence, fixtureDigest } from "./atlas-evidence-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, open } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { buildStartup, readEvidence } from "../../tools/build_atlas_startup.mjs";
 import {
   loadStartup,
@@ -51,6 +54,70 @@ test("Atlas evidence crosses pipe chunks without losing records or accepting tru
   assert.deepEqual(await readEvidence(path), JSON.parse(text));
   await writeFile(path, text.slice(0, -1));
   await assert.rejects(readEvidence(path), /Atlas evidence reader failed/);
+});
+
+test("Atlas spooling validates declarations before discarding them and rejects an incomplete stream", async t => {
+  const root = await mkdtemp(join(tmpdir(), "atlas-spool-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "evidence.json");
+  const evidence = fixtureEvidence(graph);
+  evidence.nodes[0].declarations = [{ name_key: "crossed", kind: "theorem", type_sha256: fixtureDigest,
+    measurement: { strict_omega: { declaration_name_key: "different" } } }];
+  await writeFile(path, JSON.stringify(evidence));
+  const options = { directory: root, graph };
+  await assert.rejects(readEvidence(path, options), /Invalid or crossed strict/);
+  evidence.nodes[0].declarations = [{ name: "complete\nΩ" }];
+  const text = JSON.stringify(evidence);
+  await writeFile(path, text);
+  const summary = await readEvidence(path, options);
+  assert.deepEqual(summary, JSON.parse(JSON.stringify({ ...evidence,
+    nodes: evidence.nodes.map(({ declarations, ...node }) => node) })));
+  const shard = await readFile(join(root, `${detailShard("A")}.jsonl`), "utf8");
+  assert.deepEqual(JSON.parse(shard), evidence.nodes[0]);
+  await writeFile(path, text.slice(0, -1));
+  await assert.rejects(readEvidence(path, options), /Atlas evidence reader failed/);
+});
+
+test("Atlas builds declaration evidence larger than its V8 heap without losing any detail", { timeout: 120000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "atlas-bounded-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = { ...graph, nodes: Array.from({ length: 128 }, (_, i) => ({
+    id: `module-${i}`, repo_path: `module-${i}.lean`, kind: "truth", domain: "Quantum",
+  })), edges: [] };
+  const raw = JSON.stringify(source);
+  const manifest = { schema_version: "pages-atlas-manifest.v1",
+    truth_release_digest: source.source_snapshot.truth_release_digest, atlas_graph_digest: hash(raw) };
+  await writeFile(join(root, "graph.json"), raw);
+  await writeFile(join(root, "manifest.json"), JSON.stringify(manifest));
+  const evidence = fixtureEvidence(source);
+  const file = await open(join(root, "atlas-lean-evidence.v1.json"), "w");
+  const payload = "x".repeat(768 * 1024);
+  try {
+    const { nodes, ...header } = evidence;
+    await file.write(JSON.stringify(header).slice(0, -1) + ',"nodes":[');
+    for (const [i, node] of nodes.entries()) {
+      await file.write((i ? "," : "") + JSON.stringify({ ...node,
+        declarations: [{ name: `${node.repo_path}:${payload}` }] }));
+    }
+    await file.write("]}");
+  } finally {
+    await file.close();
+  }
+  const { stdout } = await promisify(execFile)(process.execPath, ["--max-old-space-size=64",
+    fileURLToPath(new URL("../../tools/build_atlas_startup.mjs", import.meta.url)),
+    join(root, "graph.json"), join(root, "manifest.json"), root], { timeout: 110000, maxBuffer: 1024 * 1024 });
+  const index = JSON.parse(stdout);
+  const seen = new Set();
+  for (const item of index.details) {
+    const bytes = await readFile(join(root, item.path));
+    assert.equal(hash(bytes), item.digest);
+    const detail = JSON.parse(gunzipSync(bytes));
+    for (const node of detail.nodes) {
+      assert.equal(node.lean_declarations[0].name, `${node.repo_path}:${payload}`);
+      seen.add(node.id);
+    }
+  }
+  assert.equal(seen.size, source.nodes.length);
 });
 
 test("published startup preserves exact graph bytes and layout, validates all nodes and caches only immutable artifacts", async (t) => {
@@ -112,6 +179,13 @@ test("published startup preserves exact graph bytes and layout, validates all no
   // The original serial builder used the full graph with all declarations.
   // Both worker results must reproduce its exact property order and numbers.
   const full = applyAdmission(graph, manifest, admissionFromEvidence(graph, manifest, evidence), evidence);
+  for (const [shard, item] of index.details.entries()) {
+    const expected = JSON.stringify({ schema_version: DETAIL_SCHEMA,
+      atlas_graph_digest: manifest.atlas_graph_digest, truth_release_digest: manifest.truth_release_digest,
+      nodes: full.nodes.filter(node => detailShard(node.id) === shard) });
+    assert.equal(gunzipSync(await readFile(join(root, item.path))).toString(), expected,
+      "Spooling preserves the original detail bytes, property order and complete receipts");
+  }
   const fullModel = createPublicModel(full);
   const architecture = mathematicalArchitecture(fullModel);
   const fullTheory = theoryModel(fullModel, architecture);
